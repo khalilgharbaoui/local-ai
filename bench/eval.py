@@ -300,6 +300,7 @@ def server_up():
 
 def main():
     results_dir = sys.argv[1]
+    os.makedirs(results_dir, exist_ok=True)
     models = sys.argv[2:] or MODELS
     server = None
     if not server_up():

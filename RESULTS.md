@@ -22,6 +22,25 @@ Quality from `bench/eval.py`: 7 coding tasks with tests.
 | `medium` | 7/7 | 7,535 | 317 s |
 | `low` | 6/7 | 5,785 | 253 s |
 
+## Thinking off, and the harness-hub opencode LoRA (2026-11-19)
+
+Fable on llama.cpp 1.0.0, all three measured in one session. The LoRA is
+[harness-hub/Qwen3.8-27B-opencode-adapted](https://huggingface.co/harness-hub/Qwen3.8-27B-opencode-adapted),
+trained on stock Qwen3.8 27B under opencode with thinking off; its GGUF loads onto Fable (all 256
+adapted tensors match; Fable's MTP layer is not adapted). Agent tasks: 4 small projects (a bug
+across two files, a function from a docstring, a root-cause hunt, a JavaScript fix), 2 rounds,
+run with `opencode run` and a copy of the lean local agent, graded by hidden tests.
+
+| Fable | Coding eval | Tokens | Time | Agent tasks passed | Agent task time (median) | Agent tokens | Prompt reading | Writing | MTP acceptance |
+|---|---|---|---|---|---|---|---|---|---|
+| `medium` thinking | 8/8 | 7,985 | 456 s | 5/8 | 98 s | 9,160 | 281 tok/s | 20-24 tok/s | 0.74 |
+| thinking off | 8/8 | 1,553 | 80 s | 5/8 | 65 s | 4,566 | 260 tok/s | 23-26 tok/s | 0.79 |
+| thinking off + LoRA | 7/8 | 1,575 | 83 s | 5/8 | 82 s | 5,481 | 244 tok/s | 22-24 tok/s | 0.75 |
+
+The LoRA adds nothing on Fable: the same agent score as thinking off alone, one coding task
+lost, and slower. Thinking off kept every score while using a fifth of the tokens on the coding
+eval. The samples are small (8 agent runs per row), and the root-cause task failed in every row.
+
 ## Rejected
 
 | Tried | Result |

@@ -17,7 +17,12 @@
                         "output": 8192
                     },
                     "variants": {
-                        "thinking": {}
+                        "thinking": {},
+                        "fast": {
+                            "chat_template_kwargs": {
+                                "enable_thinking": false
+                            }
+                        }
                     }
                 }
             }

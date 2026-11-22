@@ -46,6 +46,15 @@ Add the two providers from [opencode/provider.json](opencode/provider.json) to t
 section of `~/.config/opencode/opencode.json`, then restart opencode. The models show up under
 "Local (llama.cpp)" and "Local (Ollama)" in the model picker.
 
+Fable's `fast` variant turns thinking off for that request (`chat_template_kwargs:
+{"enable_thinking": false}`). It kept every score in [RESULTS.md](RESULTS.md) at a fraction
+of the time; keep the default for harder work.
+
+> **opencode 2.x:** the plugin below uses the opencode 1.x plugin format, and opencode 2.x
+> refuses to load it ("Plugin must export a default definition with an id and an effect or
+> setup function"). A 2.x version is planned. Until then, on 2.x, switch local models by hand
+> and use `local-ai-logs` for logs.
+
 Two 27B models loaded at once run a 48 GB Mac's GPU out of memory, so also load the plugin in
 [opencode-plugin/](opencode-plugin/index.js):
 

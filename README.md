@@ -50,13 +50,8 @@ Fable's `fast` variant turns thinking off for that request (`chat_template_kwarg
 {"enable_thinking": false}`). It kept every score in [RESULTS.md](RESULTS.md) at a fraction
 of the time; keep the default for harder work.
 
-> **opencode 2.x:** the plugin below uses the opencode 1.x plugin format, and opencode 2.x
-> refuses to load it ("Plugin must export a default definition with an id and an effect or
-> setup function"). A 2.x version is planned. Until then, on 2.x, switch local models by hand
-> and use `local-ai-logs` for logs.
-
 Two 27B models loaded at once run a 48 GB Mac's GPU out of memory, so also load the plugin in
-[opencode-plugin/](opencode-plugin/index.js):
+[opencode-plugin/](opencode-plugin/index.js). It works in opencode 1.x and 2.x:
 
 ```json
 "plugin": ["file:///path/to/local-ai/opencode-plugin"]
@@ -65,9 +60,10 @@ Two 27B models loaded at once run a 48 GB Mac's GPU out of memory, so also load 
 - Before each request to a local model it unloads every other local chat model, on both
   llama.cpp and Ollama, and waits until the memory is free. A switch takes about half a second
   on top of loading the new model.
-- It adds every model the two servers report to the `local` and `ollama` providers, so a new
-  section in `models.ini` or a new `ollama pull` shows up in the picker without editing
-  `opencode.json`. Models you define yourself keep your settings.
+- It adds every model the llama.cpp router reports to the `local` provider, so a new section
+  in `models.ini` shows up in the picker (after an opencode restart) without editing
+  `opencode.json`. Models you define yourself keep your settings. On 1.x it does the same for
+  Ollama; opencode 2.x lists Ollama's models by itself.
 - It gives the agent a `local_ai_status` tool: which models are loaded, plus the latest server
   events and errors. Ask "show the local AI logs".
 

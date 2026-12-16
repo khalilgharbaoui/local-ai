@@ -12,7 +12,8 @@ what each setting did.
 | Qwen3.8 27B Fable Coder, IQ4_XS + MTP | llama.cpp 1.0.0 | 297 tok/s | 24.5 tok/s | 7/7 |
 | Qwen3.8 27B Fable Coder, NVFP4 | Ollama (MLX) | 338 tok/s | 22-25 tok/s | 7/7 |
 | Qwen3.8 27B stock, NVFP4 + DFlash2 | Ollama (MLX) | 416 tok/s | 30-35 tok/s | 5/7 (measured on llama.cpp) |
-| Qwen4 35B-A3B abliterated (SC117), UD-Q4_K_M + MTP, 64k context | llama.cpp 1.1.1 | 879-964 tok/s (4.6k prompt) | 55-61 tok/s | not run yet |
+| Qwen4 35B-A3B abliterated (SC117), UD-Q4_K_M + MTP, 64k context | llama.cpp 1.1.1 | 879-964 tok/s (4.6k prompt) | 55-61 tok/s | 6/7 |
+| Qwen4 35B-A3B Fable-5 distill + abliteration LoRA, Q4_K_M + MTP, 64k | llama.cpp 1.1.1 | 724-745 tok/s (4.6k prompt) | 79-92 tok/s | 6/7 |
 
 Qwen4 is a mixture of experts with about 3B parameters active per token, which is why it is
 two to three times faster than the 27B models. Without MTP it reads prompts about 12% faster

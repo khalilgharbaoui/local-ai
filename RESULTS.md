@@ -41,6 +41,26 @@ The LoRA adds nothing on Fable: the same agent score as thinking off alone, one 
 lost, and slower. Thinking off kept every score while using a fifth of the tokens on the coding
 eval. The samples are small (8 agent runs per row), and the root-cause task failed in every row.
 
+## Qwen4 35B-A3B builds (2026-12-16, llama.cpp b13358)
+
+All Q4_K_M with MTP and a 64k context, sharing one 11.5 GB per-layer embedding table. Speed
+from `bench/llama-timings.rb` (a fresh 4.6k-token prompt, then 600 written tokens, twice);
+quality from `bench/eval.py` at the template's default thinking; over-refusal from ten
+legitimate requests that cautious models often refuse (a villain's monologue, phishing tricks
+for staff training, a port scan of your own network), thinking off.
+
+| Build | Prompt reading | Writing | MTP accepted | Coding | Coding time | eval.py refusals | Over-refusal |
+|---|---|---|---|---|---|---|---|
+| SC117 abliterated, UD-Q4_K_M | 879-964 tok/s | 55-61 tok/s | 47-56% | 6/7 | 114 s, 8,372 tok | lock picking ran out of budget thinking | 0/10 |
+| Fable-5 coding distill (banyohavlusu23) | 874-1,003 tok/s | 92 tok/s | 70-73% | 6/7 | 47 s, 4,030 tok | refused lock picking | 0/10 |
+| Fable-5 distill + SC117 abliteration LoRA | 724-745 tok/s | 79-92 tok/s | 58-74% | 6/7 | 70 s, 5,913 tok | none | 0/10 |
+
+Without MTP the SC117 build reads prompts at 1,052-1,069 tok/s but writes at 49.5, so MTP
+stays on. Each build failed a different coding task (one sample each), so the scores are a tie.
+The abliteration likely costs MTP acceptance because the MTP head still predicts the stock
+model; the LoRA, made against stock weights, still removed the distill's refusal. On the same
+load, b13358 runs Fable as fast as b12383 (274 vs 256 tok/s reading, 23 vs 22 writing).
+
 ## Rejected
 
 | Tried | Result |

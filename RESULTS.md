@@ -61,6 +61,36 @@ The abliteration likely costs MTP acceptance because the MTP head still predicts
 model; the LoRA, made against stock weights, still removed the distill's refusal. On the same
 load, b13358 runs Fable as fast as b12383 (274 vs 256 tok/s reading, 23 vs 22 writing).
 
+## Speculation on the Qwen4 distill (2026-12-16)
+
+Plain distill, one standalone llama-server per setting, three fixed tasks: new code (700
+tokens, thinking off), an edit that returns a 68-line file with one method renamed (1,112
+tokens), and a thinking answer (900 tokens). Writing speed in tok/s, temperature 0.
+
+| Setting | New code | Edit | Thinking |
+|---|---|---|---|
+| No speculation | 60.3 | 59.0 | 59.5 |
+| MTP, 3 guesses (before) | 86.5 | 103.9 | 68.4 |
+| MTP, 2 / 4 / 5 guesses | 86.2 / 91.7 / 92.5 | 92.1 / 114.4 / 119.1 | 67.4 / 64.4 / 58.2 |
+| MTP, 6 guesses, `spec-draft-p-min 0.75` | 92.7 | 127.6 | 68.8 |
+| DFlash2 drafter (RadixArk, Q8_0), 3 / 4 / 7 guesses | 61.7 / 58.1 / 49.3 | 82.3 / 76.4 / 66.2 | 64.8 / 63.2 / 49.7 |
+| **MTP 3 + `ngram-mod` (kept)** | 88.5 | 242.3 | 68.6 |
+
+At temperature 0.6, two runs each: MTP 3 alone 96.8-104.0 / 112.5-115.1 / 70.4-70.7; MTP 3 +
+n-gram 92.6-97.9 / 258.3-264.2 / 74.6-79.2; MTP 6 with the 0.75 cutoff 92.5-97.5 / 261 /
+64.6-68.4, so its lead on new code at temperature 0 does not hold.
+
+At temperature 0, MTP 3 + n-gram wrote exactly the same text as MTP 3 alone on all three tasks,
+on the LoRA build too. Settings that check more tokens per step (no speculation, 5-7 guesses)
+can pick a different token at a near tie, because Metal rounds a wider batch differently; the
+edit came out identical in every setting.
+
+The DFlash2 drafter was trained on stock Qwen4, and on this fine-tune only 17-61% of its
+guesses fit, as with Fable in November. Larger prompt batches (`-ub 1024`, `-ub 2048 -b 4096`,
+`-ub 4096 -b 4096`) read a 5k prompt 3-8% and a 20k prompt 0-4% faster than the default 512
+(about 1,000 and 945 tok/s), within noise, so the default stays. The LoRA build keeps MTP alone
+until it is measured on a quiet machine: video renders started during its runs.
+
 ## Rejected
 
 | Tried | Result |

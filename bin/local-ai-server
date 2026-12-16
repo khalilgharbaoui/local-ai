@@ -17,7 +17,10 @@ idle_seconds="${LOCAL_AI_IDLE_SECONDS:-1800}"
 # Upstream llama.cpp 1.0.0 (b12383, built from source 2026-11-14) writes Fable about 10%
 # faster than the PrismML fork (MTP accepts 3.3 tokens per step against 2.5). The fork is
 # kept as a fallback: LOCAL_AI_LLAMA=$HOME/.local/opt/llama-prism-b12128/llama-prism-b12128-d7b2896/llama-server
-llama="${LOCAL_AI_LLAMA:-$HOME/.local/opt/llama-upstream-b12383/llama-server}"
+# llama.cpp 1.1.1 (b13358, built 2026-12-16) is needed for Qwen4 (b12971 or later) and
+# runs Fable as fast as b12383 (same-load test: 274 vs 256 tok/s reading, 23 vs 22
+# writing). b12383 stays installed: LOCAL_AI_LLAMA=$HOME/.local/opt/llama-upstream-b12383/llama-server
+llama="${LOCAL_AI_LLAMA:-$HOME/.local/opt/llama-upstream-b13358/llama-server}"
 preset="$HOME/.config/local-ai/models.ini"
 cd "${TMPDIR:-/tmp}"
 
@@ -73,6 +76,6 @@ if [ "${LOCAL_AI_SERVICE:-0}" = 1 ]; then
 fi
 
 exec ${launcher[@]+"${launcher[@]}"} "$llama" --models-preset "$preset" --models-max 1 \
-  --host 127.0.0.1 --port "$port" -ngl 99 -fa on -c 131072 -np 1 --jinja \
+  --host 127.0.0.1 --port "$port" -ngl 99 -fa on -np 1 --jinja \
   --cache-ram $(( cache_gb * 1024 )) --ctx-checkpoints 32 --cache-idle-slots \
   ${idle_args[@]+"${idle_args[@]}"} "$@"

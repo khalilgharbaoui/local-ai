@@ -1,5 +1,12 @@
 ; Models served by local-ai-server (llama.cpp router). The section name is the model id
 ; clients send. install.sh downloads the GGUF and fills in the path.
+
+; Defaults for every model; a model's own section overrides them (ctx-size = 65536).
+; The context lives here, not on local-ai-server's command line, because
+; command-line flags beat preset values.
+[*]
+c = 131072
+
 [qwen3.8-27b-fable-coder-mtp]
 model = /path/to/Qwen3.8-27B-TurboFCFusion-735-882-Here-Uncen-NEO-CODER-MAX-MTP-IQ4_XS.gguf
 spec-type = draft-mtp

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Build llama.cpp's llama-server with Metal into ~/.local/opt/llama-upstream-<tag>, the
 # path local-ai-server uses by default. Skips the build when that binary already exists.
-#   scripts/build-llama.sh [TAG]     default b13358 (llama.cpp 1.1.1, first used for Qwen4)
+#   scripts/build-llama.sh [TAG]     default b13517 (llama.cpp 1.2.0-dev; b13358 was the first used for Qwen4)
 set -euo pipefail
-tag="${1:-b13358}"
+tag="${1:-b13517}"
 src="$HOME/.local/src/llama.cpp-$tag"
 opt="$HOME/.local/opt/llama-upstream-$tag"
 

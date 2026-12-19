@@ -148,3 +148,14 @@ The bottleneck on a 48 GB Mac is memory, not compute. With many apps open the Ma
 before a model loads, and two local models loaded at once run the GPU out of memory
 (`kIOGPUCommandBufferCallbackErrorOutOfMemory`). Fable on llama.cpp takes about 26 GB with a
 128k context, an Ollama model about 21 GB.
+
+## llama.cpp b13517 (2026-12-19)
+
+b13517 (1.2.0-dev) against b13358, same three models and settings, two rounds at temperature 0:
+every task wrote identical text on both builds. The 35B builds ran 1-3% faster (plain: code
+92-95 vs 89-92 tok/s, prompts 994-1,025 vs 985-1,004 tok/s at 5k), Fable the same. Its fix for
+the KV cache when flash attention resolves to disabled (#26460) made no difference here: `-fa
+auto` measured the same as `-fa on`. The launcher now uses b13517 with `--cors-origins
+localhost`: both builds answered any website's origin by default (llama.cpp's CORS default is
+`*`), so a page open in a browser could use the server; opencode calls it from Node and is
+unaffected.

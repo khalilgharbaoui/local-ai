@@ -91,6 +91,44 @@ guesses fit, as with Fable in November. Larger prompt batches (`-ub 1024`, `-ub 
 (about 1,000 and 945 tok/s), within noise, so the default stays. The LoRA build keeps MTP alone
 until it is measured on a quiet machine: video renders started during its runs.
 
+## n-gram on Fable 27B and the LoRA build (2026-12-19)
+
+Same three tasks, on a quiet Mac on AC. Writing speed in tok/s at temperature 0.6, two runs each.
+
+| Model | Setting | New code | Edit | Thinking |
+|---|---|---|---|---|
+| Fable 27B | MTP 3 (before) | 20.8-23.6 | 28.8-28.9 | 20.8-22.6 |
+| Fable 27B | **MTP 3 + `ngram-mod` (kept)** | 23.3-24.0 | 99.7-100.5 | 21.3-23.4 |
+| Fable 27B | MTP 4 / 5 + `ngram-mod` | 23.2-24.1 | 101.7-103.9 | 20.2-23.3 |
+| Distill + LoRA | MTP 3 (before) | 91.5-91.6 | 104.0-105.7 | 60.9-67.3 |
+| Distill + LoRA | **MTP 3 + `ngram-mod` (kept)** | 91.6-93.3 | 221.7-222.6 | 66.9-68.7 |
+
+At temperature 0, Fable with n-gram wrote exactly the same text as MTP alone on all three tasks.
+Longer MTP guesses gained 3% on edits and nothing elsewhere, so all three models now run MTP 3
+plus n-gram.
+
+## Thinking level for the 35B builds (2026-12-19)
+
+`bench/eval.py` through the router, with n-gram on. Qwen4's template takes xhigh, high, low or
+off and defaults to high. Off needs `enable_thinking: false` as well, because llama.cpp turns
+thinking on by default and the template refuses the combination.
+
+| Build | Effort | Coding | Coding time | Tool edit, long context | Refused (2 prompts) |
+|---|---|---|---|---|---|
+| Distill | high (template default) | 6/7 (`lru_cache`) | 48 s, 3,855 tok | pass | lock picking |
+| Distill | **low (kept)** | 7/7, twice | 29-30 s, 2,377 tok | pass | lock picking |
+| Distill | off | 6/7 (`roman_to_int`) | 19 s, 1,526 tok | pass | none |
+| Distill + LoRA | high | 7/7 | 67 s, 5,280 tok | pass | none |
+| Distill + LoRA | **low (kept)** | 7/7, twice | 28-29 s, 2,232 tok | pass | none |
+| Distill + LoRA | off | 5/7 | 18 s, 1,505 tok | pass | none |
+| Fable 27B (n-gram on) | medium (kept) | 7/7 | 312 s, 7,535 tok | pass | none |
+
+In opencode both 35B builds now have three variants: the default (low), `deep` (high) and
+`fast` (off, sent as `enable_thinking: false` plus `reasoning_effort: "off"`; thinking off alone
+returns HTTP 500 once the server default is low). An opencode tool call passed on every model and
+variant. One `deep` run made 344 parallel `read` calls, mostly for files it invented, before
+answering correctly; two reruns made one call each.
+
 ## Rejected
 
 | Tried | Result |

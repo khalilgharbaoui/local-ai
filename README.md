@@ -9,17 +9,21 @@ what each setting did.
 
 | Model | Engine | Prompt reading | Writing | Coding eval |
 |---|---|---|---|---|
-| Qwen3.8 27B Fable Coder, IQ4_XS + MTP | llama.cpp 1.0.0 | 297 tok/s | 24.5 tok/s | 7/7 |
+| Qwen3.8 27B Fable Coder, IQ4_XS + MTP + n-gram, medium thinking | llama.cpp 1.1.1 | 274 tok/s | 23-24 tok/s, edits 100 | 7/7 |
 | Qwen3.8 27B Fable Coder, NVFP4 | Ollama (MLX) | 338 tok/s | 22-25 tok/s | 7/7 |
 | Qwen3.8 27B stock, NVFP4 + DFlash2 | Ollama (MLX) | 416 tok/s | 30-35 tok/s | 5/7 (measured on llama.cpp) |
-| Qwen4 35B-A3B abliterated (SC117), UD-Q4_K_M + MTP, 64k context | llama.cpp 1.1.1 | 879-964 tok/s (4.6k prompt) | 55-61 tok/s | 6/7 |
-| Qwen4 35B-A3B Fable-5 distill + abliteration LoRA, Q4_K_M + MTP, 64k | llama.cpp 1.1.1 | 724-745 tok/s (4.6k prompt) | 79-92 tok/s | 6/7 |
+| Qwen4 35B-A3B Fable-5 distill, Q4_K_M + MTP + n-gram, low thinking, 64k | llama.cpp 1.1.1 | about 1,000 tok/s (5k prompt) | 93-98 tok/s, edits 260 | 7/7 |
+| The same distill + abliteration LoRA | llama.cpp 1.1.1 | 724-745 tok/s (4.6k prompt) | 92-93 tok/s, edits 222 | 7/7 |
 
-Qwen4 is a mixture of experts with about 3B parameters active per token, which is why it is
-two to three times faster than the 27B models. Without MTP it reads prompts about 12% faster
-(1,052-1,069 tok/s) but writes slower (49.5 tok/s), so MTP stays on. Its second GGUF shard is a
-per-layer embedding table that llama.cpp keeps in system memory: with the model loaded, about
-24 GB is resident and 2 GB private (2026-12-16).
+Every model guesses ahead twice: with its own MTP head, and with n-grams of text already in the
+conversation (`spec-type = draft-mtp,ngram-mod`). The full model checks every guess, so the
+answers do not change (at temperature 0 the text was identical), but edits that copy code back
+run two to three and a half times faster. Qwen4 is a mixture of experts with about 3B parameters
+active per token, which is why it writes about four times faster than the 27B. The 35B builds
+think at `low`: 7/7 on the coding eval, twice, in half the time of the template's default
+`high`. The distill's GGUF leaves out Qwen4's per-layer embedding table, so `ple =` points at
+unsloth's shard 2, which llama.cpp keeps in system memory: with the model loaded, about 24 GB is
+resident and 2 GB private (2026-12-16, 2026-12-19).
 
 ## Requirements
 

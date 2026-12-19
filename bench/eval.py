@@ -18,6 +18,9 @@ SAMPLING = {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "seed": 7}
 # EVAL_EFFORT=low|medium|xhigh sets the chat template's reasoning_effort.
 if os.environ.get("EVAL_EFFORT"):
     SAMPLING["chat_template_kwargs"] = {"reasoning_effort": os.environ["EVAL_EFFORT"]}
+    # Qwen4's template refuses effort off while llama.cpp's default enable_thinking=true.
+    if os.environ["EVAL_EFFORT"] == "off":
+        SAMPLING["chat_template_kwargs"]["enable_thinking"] = False
 
 CODING_TASKS = [
     {

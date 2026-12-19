@@ -12,7 +12,7 @@ what each setting did.
 | Qwen3.8 27B Fable Coder, IQ4_XS + MTP + n-gram, medium thinking | llama.cpp 1.1.1 | 274 tok/s | 23-24 tok/s, edits 100 | 7/7 |
 | Qwen3.8 27B Fable Coder, NVFP4 | Ollama (MLX) | 338 tok/s | 22-25 tok/s | 7/7 |
 | Qwen3.8 27B stock, NVFP4 + DFlash2 | Ollama (MLX) | 416 tok/s | 30-35 tok/s | 5/7 (measured on llama.cpp) |
-| Qwen4 35B-A3B Fable-5 distill, Q4_K_M + MTP + n-gram, low thinking, 64k | llama.cpp 1.1.1 | about 1,000 tok/s (5k prompt) | 93-98 tok/s, edits 260 | 7/7 |
+| Qwen4 35B-A3B Fable-5 distill, Q4_K_M + MTP + n-gram, low thinking, 128k | llama.cpp 1.1.1 | about 1,000 tok/s (5k prompt) | 93-98 tok/s, edits 260 | 7/7 |
 | The same distill + abliteration LoRA | llama.cpp 1.1.1 | 724-745 tok/s (4.6k prompt) | 92-93 tok/s, edits 222 | 7/7 |
 
 Every model guesses ahead twice: with its own MTP head, and with n-grams of text already in the

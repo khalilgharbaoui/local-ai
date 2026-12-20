@@ -4,7 +4,8 @@ Usage: python3 -I bench/engine-bench.py BASE_URL MODEL LABEL OUT_JSONL [TASKS] [
   BASE_URL like http://127.0.0.1:8091/v1 (oMLX) or http://127.0.0.1:8090/v1 (llama.cpp)
   TASKS comma list of prompt5k,prompt20k,prompt90k,prompt125k,code,edit,think (default all)
   PID_PATTERN a pgrep -f pattern for the process that holds the model, or pid:N (peak memory)
-  BENCH_REPEATS=2, BENCH_TEMP=0.6
+  BENCH_REPEATS=2, BENCH_TEMP=0.6, BENCH_THINK_EFFORT=high (the think task's reasoning_effort;
+  Qwen3.8's template takes xhigh, medium or low, so the 27B needs medium)
 
 Prompt reading: a fresh prompt (random nonce first, so no prefix is reused), one output
 token, prompt tokens / wall seconds. Writing: streamed, (tokens - 1) / time from the first
@@ -42,7 +43,7 @@ TASKS = {
     "edit": {"content": "Rename the method `describe` to `format_line` everywhere in this file and return the whole file, unchanged otherwise, in one ruby code block.\n\n```ruby\n" + EDIT_SOURCE + "```",
              "template": THINKING_OFF, "limit": 1600},
     "think": {"content": "Explain the difference between a mutex and a condition variable, with a short Ruby example of a bounded queue.",
-              "template": {"reasoning_effort": "high"}, "limit": 900},
+              "template": {"reasoning_effort": os.environ.get("BENCH_THINK_EFFORT", "high")}, "limit": 900},
 }
 
 

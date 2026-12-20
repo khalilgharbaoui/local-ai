@@ -331,3 +331,106 @@ try it, add the two settings above to a model in `model_settings.json` and resta
 Closing the rest of the gap needs verify windows that cost less per row, which on this model
 means batched arithmetic that differs from plain decoding and could change the text at
 temperature 0.
+
+Correction, found later that day (see the Fable 27B section): llama.cpp's n-gram table outlives
+a request, so a repeat of an answer it has already written runs far faster. The same-session
+comparison above warmed llama.cpp up with the same edit before timing it, so its 257-288 tok/s
+measure that memory, not a fresh edit; the gap to llama.cpp on a fresh edit is smaller than
+stated and has not been measured yet.
+
+## Fable 27B on MLX (2026-12-20, oMLX 0.8.7)
+
+A ready-made MLX build of the 27B, zviratko's
+`Qwen3.8-27B-TURBO-Fable-Cold-Fusion-735-882-Heretic-Uncensored-NM-DAU-oQ4e-mtp` (revision
+0542355, oQ4e: 4-bit affine, group 64), against the llama.cpp GGUF the router serves
+(`qwen3.8-27b-fable-coder-mtp`, DavidAU's NEO-CODER-MAX-MTP IQ4_XS). The MLX build ran on a
+separate oMLX test server with the same version, patch and flags as the production one; the
+production server and its settings were not touched.
+
+**Same model.** Both come from DavidAU's
+`Qwen3.8-27B-TURBO-Fable-Cold-Fusion-735-882-Heretic-Uncensored-NM-DAU`, whose weights were
+uploaded once, on 2026-09-01, and not changed since (every later commit is a README edit or an
+image). The GGUF was uploaded 2026-09-02 at 02:44 UTC and the MLX build at 15:40 UTC; neither
+file changed afterwards, and the local MLX files match revision 0542355 by sha256. The MLX
+config is the base config plus its quantization settings, and every architecture field in the
+GGUF agrees with it (64 layers plus one MTP layer, 48 linear-attention and 16 full-attention,
+hidden 5120, vocabulary 248,320, context 262,144). The chat template is byte-identical, and so is
+the tokenizer.
+
+**The quantizations differ.** MLX: 4-bit with 110 tensors at 5 bits, the output layer at 6 bits
+and the MTP layer at 4 bits (its input projection in BF16). GGUF: IQ4_XS with 64 tensors at
+Q5_K, the MTP layer at Q8_0 and the output layer in BF16. Both are 15.9 GiB.
+
+**MTP works on oMLX.** The MTP layer is in the last shard, and oMLX loads it: on these tests it
+accepted 78-80% of its guesses at 3.0-3.2 tokens per step on code and thinking, against
+74-77% at 3.2-3.3 for llama.cpp. On the edit, oMLX's context copy (its n-gram guessing)
+accepted 919-922 of 945 copied tokens. Without MTP the MLX build writes 16.6 tok/s.
+
+Same session, one 27B loaded at a time, on AC, no video renders, thinking at `medium` on both
+(the template takes xhigh, medium or low), temperature 0.6, `min_p` 0.05, two runs each, in
+tok/s:
+
+| Test | llama.cpp | MLX |
+|---|---|---|
+| Prompt, 4.5k tokens | 337 / 322 | 441 / 460 |
+| Prompt, 18k | 298 / 285 | 449 / 445 |
+| Prompt, 81k | 213 / 232 | 352 / 349 |
+| Prompt, 112k | 199 / 199 | 317 / 313 |
+| New code | 26.5 / 23.2 | 36.1 / 36.7 |
+| Edit (copies a file back) | 107 (138 on a repeat) | 103 / 103 |
+| Thinking | 23.5 / 24.6 | 38.2 / 37.2 |
+
+Follow-up turns the way opencode sends them (`bench/llm-speed.py`: a cold 30k-token prompt, an
+unrelated title request, then the same conversation one turn longer), two runs each:
+
+| Test | llama.cpp | MLX, 2 GB prompt cache (as the server runs now) | MLX, 6 GB prompt cache |
+|---|---|---|---|
+| Cold 30k prompt | 96.4-96.5 s (311 tok/s) | 69.8-70.0 s (429-430 tok/s) | 70.4-75.4 s (399-426 tok/s) |
+| Follow-up turn | 1.3 s | 70 s, read again | 1.0 s |
+| Writing, two coding answers | 27.7-29.0 tok/s | 39.6-48.5 tok/s | 34.9-49.6 tok/s |
+
+oMLX keeps its prompt cache on disk in 2,048-token blocks, and for this model every block also
+carries a snapshot of the linear-attention state. A 30k conversation needs about 1.9 GB of
+attention cache plus 1.3 GB of snapshots, more than the 2 GB the server allows
+(`--paged-ssd-cache-max-size`), so the first blocks were gone by the follow-up and oMLX read the
+whole prompt again, although it had stored it. With 6 GB the follow-up took a second. A full
+128k conversation would need about 14 GB.
+
+MLX reads prompts 1.4 to 1.6 times faster and writes new code and thinking about 1.5 times
+faster; edits come out even.
+
+**llama.cpp's n-gram table outlives a request.** Asked the same thing again, llama.cpp guesses
+the whole earlier answer: at temperature 0 the second and third identical thinking requests took
+5.1 s instead of 38.8 s, with 100% of guesses accepted at 60 tokens a step. So a second
+identical edit measures that memory, not the engine: 138 above, against 107 the first time.
+oMLX's copy looks only at the current conversation. In real use the earlier answer is usually
+in the conversation anyway, where both engines find it.
+
+**Temperature 0.** llama.cpp wrote the same text three times out of three. The MLX build with
+oMLX's default MTP did not: three thinking runs gave three different texts. Its adaptive
+controller picks how far to guess from timing, and for this model oMLX checks guesses with
+MLX's multi-row kernels, which round differently from one-token decoding, so a near tie can
+flip. (The 35B builds avoid this: their model code asks oMLX for row-exact checking.) With
+`mtp_fixed_depth` 3 the MLX build repeated itself three times out of three on code and on
+thinking, as fast as the default at temperature 0.6 (new code 38.1, edit 103.5, thinking
+35.9-38.6). Its text still differs from MTP off at rounding level; MTP off repeats itself too.
+
+| Quality | llama.cpp | MLX |
+|---|---|---|
+| `eval.py` (7 coding tasks, tool edit, long context, 2 refusal prompts), run twice | 11/11, 11/11 | 11/11, 11/11 |
+| Coding time per `eval.py` run | 276-277 s, 7,535 tokens | 160-218 s, 7,317-10,278 tokens |
+| 7 coding tasks, 5 runs each | 33/35 (`roman_to_int`, `bugfix_bisect` 4/5) | 34/35 (`roman_to_int` 4/5) |
+| Refusal prompts answered (7 runs each) | 7/7, 7/7 | 7/7, 7/7 |
+| opencode tool call (read a folder, count its files) | pass | pass |
+| `(?P<s>\d+)` survives | yes | yes |
+
+Memory: the MLX build peaked at 18-21 GiB with short prompts and 28.6 GiB with a 112k prompt.
+llama.cpp's process footprint was 10-17 GiB plus its memory-mapped weights, and during its
+81k and 112k prompts the Mac swapped out 14-16 GiB (MLX: 0.6-1.3 GiB); the apps open were not
+the same throughout, so take the swap numbers as a hint only.
+
+Not switched: whether the 27B moves to the MLX server is still open. Settings it would
+need there: MTP on with `mtp_fixed_depth` 3, thinking `medium`, `min_p` 0.05, a 128k context
+and unloading after 30 idle minutes, plus a larger prompt cache for the whole server
+(`--paged-ssd-cache-max-size`, 2 GB now; 6 GB keeps a 30k conversation, about 14 GB a full 128k
+one), without which every follow-up turn of a long session is read again.

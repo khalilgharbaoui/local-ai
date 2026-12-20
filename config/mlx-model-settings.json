@@ -10,7 +10,13 @@
         "reasoning_effort": "low"
       },
       "min_p": 0.05,
-      "ttl_seconds": 1800
+      "ttl_seconds": 1800,
+      "context_copy": {
+        "max_copy": 11,
+        "wide_match": 16,
+        "resume_match": 4
+      },
+      "verify_expert_order_rows": 8
     },
     "Qwen4-35B-A3B-Fable-5-Coding-Distilled-abliterated-oQ4e-mtp": {
       "trust_remote_code": true,
@@ -21,7 +27,13 @@
         "reasoning_effort": "low"
       },
       "min_p": 0.05,
-      "ttl_seconds": 1800
+      "ttl_seconds": 1800,
+      "context_copy": {
+        "max_copy": 11,
+        "wide_match": 16,
+        "resume_match": 4
+      },
+      "verify_expert_order_rows": 8
     }
   }
 }

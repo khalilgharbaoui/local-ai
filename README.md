@@ -104,7 +104,7 @@ model picker, and one command switches the agent back.
 |---|---|---|
 | Reading a prompt (4.5k to 112k tokens) | 2,050-2,510 tok/s | 630-1,050 tok/s |
 | New code, thinking | 85-110 tok/s | 66-100 tok/s |
-| Edits that copy code back | 150-215 tok/s; 190-225 with the edit-speed patch on | 230-310 tok/s |
+| Edits that copy code back | 190-225 tok/s with the edit-speed patch (on since 2026-12-20); 150-215 without | 230-310 tok/s |
 | Memory with the model loaded | 21 GB, 28 GB at a 112k prompt | about 24 GB resident |
 | Same answer for the same seed | no (oMLX ignores the seed) | no (speculation and the prompt cache change it) |
 
@@ -159,10 +159,12 @@ that to Qwen's own control tokens. It also limits the server to local requests w
 launcher writes that into oMLX's `settings.json`. `local-ai-mlx-server` refuses to start
 without it.
 
-[The edit-speed patch](mlx/patches/omlx-0.8.7-ngram.diff) is off unless a model's settings turn
-it on, and changes no answer either way. oMLX already guesses with n-grams: its "context copy"
-proposes text from earlier in the conversation and MTP's verify step checks it, the same idea as
-llama.cpp's `ngram-mod`. The patch adds two per-model settings for it:
+[The edit-speed patch](mlx/patches/omlx-0.8.7-ngram.diff) is on for both 35B builds since
+2026-12-20 (`config/mlx-model-settings.json` sets `context_copy` to `{"max_copy": 11,
+"wide_match": 16, "resume_match": 4}` and `verify_expert_order_rows` to 8), is off for any model
+whose settings leave them out, and changes no answer either way. oMLX already guesses with
+n-grams: its "context copy" proposes text from earlier in the conversation and MTP's verify step
+checks it, the same idea as llama.cpp's `ngram-mod`. The patch adds two per-model settings for it:
 
 | Setting | Off (upstream) | Meaning |
 |---|---|---|

@@ -2,6 +2,7 @@
 
 Deferred and queued work, newest first.
 
+- [ ] **Raise the MLX prompt cache** (found 2026-12-20). At today's 2 GB, a 35B conversation past about 35k tokens is read again on every follow-up turn (22 s at 51.5k, about a minute at 128k) and written to the SSD again. 8 GB keeps a full 128k 35B conversation; the 27B would need about 14 GB. `--paged-ssd-cache-max-size` in `bin/local-ai-mlx-server`; the cache counts against free disk.
 - [ ] **Add the Fable 27B to the MLX server** (not decided yet; tested 2026-12-20). Needs MTP on with `mtp_fixed_depth` 3, thinking `medium`, `min_p` 0.05, a 128k context, `ttl_seconds` 1800, and a prompt cache above today's 2 GB (`--paged-ssd-cache-max-size`; 6 GB keeps a 30k conversation, about 14 GB a 128k one), or every follow-up turn of a long session is read again.
 - [ ] **Fair edit comparison for the 35B builds** (found 2026-12-20). llama.cpp's n-gram table outlives a request, and the 2026-12-20 comparison warmed it up with the same edit before timing. Measure again with an edit llama.cpp has not written before, against MLX with and without the edit-speed patch.
 

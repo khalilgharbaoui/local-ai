@@ -338,6 +338,11 @@ comparison above warmed llama.cpp up with the same edit before timing it, so its
 measure that memory, not a fresh edit; the gap to llama.cpp on a fresh edit is smaller than
 stated and has not been measured yet.
 
+Switched on in production on 2026-12-20 for both 35B builds with the values above: the
+expert-order self-check passed, `(?P<s>\d+)` came back intact, and the edit ran at 194-216 tok/s
+with the same cycle counts as the tuned test (175 on the plain build's first run, which includes
+the self-check).
+
 ## Fable 27B on MLX (2026-12-20, oMLX 0.8.7)
 
 A ready-made MLX build of the 27B, zviratko's
@@ -434,3 +439,32 @@ need there: MTP on with `mtp_fixed_depth` 3, thinking `medium`, `min_p` 0.05, a 
 and unloading after 30 idle minutes, plus a larger prompt cache for the whole server
 (`--paged-ssd-cache-max-size`, 2 GB now; 6 GB keeps a 30k conversation, about 14 GB a full 128k
 one), without which every follow-up turn of a long session is read again.
+
+## Follow-up turns on the 35B builds (2026-12-20, production server)
+
+The 27B's follow-up turns were read again because its conversation did not fit the prompt
+cache. The same `bench/llm-speed.py` test against the production server as it runs (2 GB prompt
+cache, edit-speed patch on), each 35B build loaded alone, two runs each, plus one run of the
+plain build with a longer prompt:
+
+| Test | Plain | Abliterated |
+|---|---|---|
+| Cold 30k prompt | 12.05 s (2,492 tok/s) | 11.45-11.49 s (2,615-2,624 tok/s) |
+| Follow-up turn | 0.43-0.45 s | 0.42-0.45 s |
+| Writing, two coding answers | 98.9-115.7 tok/s | 96.5-107.0 tok/s |
+| Cold 51.5k prompt | 21.6 s (2,383 tok/s) | |
+| Follow-up turn at 51.5k | 22.0 s, read again | |
+
+Measured from the cache files: a 35B conversation stores about 41.5 MiB of attention cache and a
+61.6 MiB snapshot of the linear-attention state for every 2,048-token block, plus snapshots at
+the end; the 30k prompt came to 1.73 GB, about 58 KB a token. A 51.5k conversation needs about
+3.0 GB and a full 128k one about 7.5 GB. So the
+2 GB cache keeps a conversation up to about 35k tokens; past that, every follow-up turn reads
+the whole prompt again (22 s at 51.5k, about a minute at 128k) and writes it to the SSD again
+(the 51.5k follow-up stored all 51,572 tokens a second time). opencode sessions often run past
+35k.
+
+Not changed: an 8 GB cache (`--paged-ssd-cache-max-size` in `bin/local-ai-mlx-server`) would
+keep a full 128k 35B conversation, or several shorter ones, and the 27B would need about 14 GB
+for 128k. The cache sits on the internal SSD and counts against free disk; a larger one also
+means fewer writes in long sessions, since a prompt read again is stored again.

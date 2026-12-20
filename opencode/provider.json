@@ -24,6 +24,147 @@
                             }
                         }
                     }
+                },
+                "qwen4-35b-a3b-fable-distill-abliterated": {
+                    "name": "Qwen4 35B-A3B Fable distill (abliterated LoRA, MTP)",
+                    "reasoning": true,
+                    "tool_call": true,
+                    "temperature": true,
+                    "limit": {
+                        "context": 131072,
+                        "output": 8192
+                    },
+                    "variants": {
+                        "low": {
+                            "chat_template_kwargs": {
+                                "reasoning_effort": "low"
+                            }
+                        },
+                        "high": {
+                            "chat_template_kwargs": {
+                                "reasoning_effort": "high"
+                            }
+                        },
+                        "xhigh": {
+                            "chat_template_kwargs": {
+                                "reasoning_effort": "xhigh"
+                            }
+                        },
+                        "off": {
+                            "chat_template_kwargs": {
+                                "enable_thinking": false,
+                                "reasoning_effort": "off"
+                            }
+                        }
+                    }
+                },
+                "qwen4-35b-a3b-fable-distill": {
+                    "name": "Qwen4 35B-A3B Fable distill (not abliterated, MTP)",
+                    "reasoning": true,
+                    "tool_call": true,
+                    "temperature": true,
+                    "limit": {
+                        "context": 131072,
+                        "output": 8192
+                    },
+                    "variants": {
+                        "low": {
+                            "chat_template_kwargs": {
+                                "reasoning_effort": "low"
+                            }
+                        },
+                        "high": {
+                            "chat_template_kwargs": {
+                                "reasoning_effort": "high"
+                            }
+                        },
+                        "xhigh": {
+                            "chat_template_kwargs": {
+                                "reasoning_effort": "xhigh"
+                            }
+                        },
+                        "off": {
+                            "chat_template_kwargs": {
+                                "enable_thinking": false,
+                                "reasoning_effort": "off"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "mlx": {
+            "npm": "@ai-sdk/openai-compatible",
+            "name": "Local (MLX)",
+            "options": {
+                "baseURL": "http://127.0.0.1:8091/v1"
+            },
+            "models": {
+                "Qwen4-35B-A3B-Fable-5-Coding-Distilled-abliterated-oQ4e-mtp": {
+                    "name": "Qwen4 35B-A3B Fable distill (abliterated, MLX, MTP)",
+                    "reasoning": true,
+                    "tool_call": true,
+                    "temperature": true,
+                    "limit": {
+                        "context": 131072,
+                        "output": 8192
+                    },
+                    "variants": {
+                        "low": {
+                            "chat_template_kwargs": {
+                                "reasoning_effort": "low"
+                            }
+                        },
+                        "high": {
+                            "chat_template_kwargs": {
+                                "reasoning_effort": "high"
+                            }
+                        },
+                        "xhigh": {
+                            "chat_template_kwargs": {
+                                "reasoning_effort": "xhigh"
+                            }
+                        },
+                        "off": {
+                            "chat_template_kwargs": {
+                                "enable_thinking": false,
+                                "reasoning_effort": "off"
+                            }
+                        }
+                    }
+                },
+                "Qwen4-35B-A3B-Fable-5-Coding-Distilled-oQ4e-mtp": {
+                    "name": "Qwen4 35B-A3B Fable distill (not abliterated, MLX, MTP)",
+                    "reasoning": true,
+                    "tool_call": true,
+                    "temperature": true,
+                    "limit": {
+                        "context": 131072,
+                        "output": 8192
+                    },
+                    "variants": {
+                        "low": {
+                            "chat_template_kwargs": {
+                                "reasoning_effort": "low"
+                            }
+                        },
+                        "high": {
+                            "chat_template_kwargs": {
+                                "reasoning_effort": "high"
+                            }
+                        },
+                        "xhigh": {
+                            "chat_template_kwargs": {
+                                "reasoning_effort": "xhigh"
+                            }
+                        },
+                        "off": {
+                            "chat_template_kwargs": {
+                                "enable_thinking": false,
+                                "reasoning_effort": "off"
+                            }
+                        }
+                    }
                 }
             }
         },

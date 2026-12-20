@@ -190,8 +190,9 @@ def stats(body):
     return {
         "prompt_tokens": usage.get("prompt_tokens"),
         "completion_tokens": usage.get("completion_tokens"),
-        "prompt_tps": round(timings.get("prompt_per_second", 0), 1),
-        "gen_tps": round(timings.get("predicted_per_second", 0), 1),
+        # llama.cpp reports "timings"; oMLX reports the same rates in "usage".
+        "prompt_tps": round(timings.get("prompt_per_second") or usage.get("prompt_tokens_per_second") or 0, 1),
+        "gen_tps": round(timings.get("predicted_per_second") or usage.get("generation_tokens_per_second") or 0, 1),
         "wall_seconds": body["wall_seconds"],
         "finish": body["choices"][0].get("finish_reason"),
     }

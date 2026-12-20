@@ -3,6 +3,9 @@
 A local coding model for [opencode](https://opencode.ai) on an Apple Silicon Mac. A llama.cpp
 server starts at login, loads the model when a request arrives, unloads it after 30 idle minutes,
 and keeps the Mac awake only while a model is loaded. Ollama serves two more models next to it.
+The Qwen4 35B models also run on MLX ([oMLX](https://github.com/jundot/omlx)), which reads
+prompts about three times faster; it is their default since 2026-12-20, and llama.cpp stays one
+command away ([MLX for the 35B models](#mlx-for-the-35b-models)).
 
 Measured on a MacBook Pro M5 Pro with 48 GB. [RESULTS.md](RESULTS.md) lists what was tried and
 what each setting did.
@@ -14,6 +17,8 @@ what each setting did.
 | Qwen3.8 27B stock, NVFP4 + DFlash2 | Ollama (MLX) | 416 tok/s | 30-35 tok/s | 5/7 (measured on llama.cpp) |
 | Qwen4 35B-A3B Fable-5 distill, Q4_K_M + MTP + n-gram, low thinking, 128k | llama.cpp 1.1.1 | about 1,000 tok/s (5k prompt) | 93-98 tok/s, edits 260 | 7/7 |
 | The same distill + abliteration LoRA | llama.cpp 1.1.1 | 724-745 tok/s (4.6k prompt) | 92-93 tok/s, edits 222 | 7/7 |
+| Qwen4 35B-A3B Fable-5 distill, MLX oQ4e + MTP, low thinking, 128k | oMLX 0.8.7 (patched) | 2,200-2,450 tok/s (4.5k-112k prompt) | 97-106 tok/s, edits 187-196 | 7/7, twice |
+| The same distill, abliterated, MLX oQ4e + MTP | oMLX 0.8.7 (patched) | 2,050-2,510 tok/s (4.5k-112k prompt) | 85-110 tok/s, edits 152-208 | 6/7 and 7/7 |
 
 Every model guesses ahead twice: with its own MTP head, and with n-grams of text already in the
 conversation (`spec-type = draft-mtp,ngram-mod`). The full model checks every guess, so the
@@ -30,6 +35,8 @@ resident and 2 GB private (2026-12-16, 2026-12-19).
 - An Apple Silicon Mac with 48 GB of memory or more. The model needs about 26 GB.
 - Xcode, and Homebrew with `cmake` and `hf` (`brew install cmake hf`).
 - About 20 GB of free disk for the model, plus 21 GB per Ollama model.
+- For MLX: macOS 15 or later, `uv` (`brew install uv`), and about 42 GB of disk for both 35B
+  builds (they share most of their blocks).
 
 ## Install
 
@@ -54,9 +61,10 @@ curl -s http://127.0.0.1:8090/v1/chat/completions -H 'Content-Type: application/
 
 ## Use it in opencode
 
-Add the two providers from [opencode/provider.json](opencode/provider.json) to the `provider`
+Add the providers from [opencode/provider.json](opencode/provider.json) to the `provider`
 section of `~/.config/opencode/opencode.json`, then restart opencode. The models show up under
-"Local (llama.cpp)" and "Local (Ollama)" in the model picker.
+"Local (llama.cpp)", "Local (MLX)" and "Local (Ollama)" in the model picker. Leave out `mlx`
+if you did not install it.
 
 Fable's `fast` variant turns thinking off for that request (`chat_template_kwargs:
 {"enable_thinking": false}`). It kept every score in [RESULTS.md](RESULTS.md) at a fraction
@@ -69,9 +77,9 @@ Two 27B models loaded at once run a 48 GB Mac's GPU out of memory, so also load 
 "plugin": ["file:///path/to/local-ai/opencode-plugin"]
 ```
 
-- Before each request to a local model it unloads every other local chat model, on both
-  llama.cpp and Ollama, and waits until the memory is free. A switch takes about half a second
-  on top of loading the new model.
+- Before each request to a local model it unloads every other local chat model, on llama.cpp,
+  oMLX and Ollama, and waits until the memory is free. A switch takes about half a second on
+  top of loading the new model.
 - It adds every model the llama.cpp router reports to the `local` provider, so a new section
   in `models.ini` shows up in the picker (after an opencode restart) without editing
   `opencode.json`. Models you define yourself keep your settings. On 1.x it does the same for
@@ -79,8 +87,92 @@ Two 27B models loaded at once run a 48 GB Mac's GPU out of memory, so also load 
 - It gives the agent a `local_ai_status` tool: which models are loaded, plus the latest server
   events and errors. Ask "show the local AI logs".
 
-The provider ids default to `local` and `ollama`; `LOCAL_AI_PROVIDER` and
-`LOCAL_AI_OLLAMA_PROVIDER` change them.
+The provider ids default to `local`, `mlx` and `ollama`; `LOCAL_AI_PROVIDER`,
+`LOCAL_AI_MLX_PROVIDER` and `LOCAL_AI_OLLAMA_PROVIDER` change them.
+
+## MLX for the 35B models
+
+The two Qwen4 35B builds (the Fable-5 distill, plain and abliterated) also run on
+[oMLX](https://github.com/jundot/omlx), an MLX server, as their own MLX builds. On an M5 Pro
+oMLX reads prompts 2.1 to 3.6 times faster than llama.cpp and writes new code and thinking
+about as fast or faster, with the same or better coding scores ([RESULTS.md](RESULTS.md),
+2026-12-20). The MLX build is the `local` agent's default; llama.cpp stays installed and in the
+model picker, and one command switches the agent back.
+
+| | MLX (oMLX) | llama.cpp |
+|---|---|---|
+| Reading a prompt (4.5k to 112k tokens) | 2,050-2,510 tok/s | 630-1,050 tok/s |
+| New code, thinking | 85-110 tok/s | 66-100 tok/s |
+| Edits that copy code back | 150-210 tok/s | 230-310 tok/s (n-gram guesses, which oMLX lacks) |
+| Memory with the model loaded | 21 GB, 28 GB at a 112k prompt | about 24 GB resident |
+| Same answer for the same seed | no (oMLX ignores the seed) | no (speculation and the prompt cache change it) |
+
+### Install
+
+After `./install.sh`:
+
+```bash
+./install-mlx.sh
+```
+
+It creates a Python venv in `~/.local/share/local-ai/mlx-venv`, installs oMLX 0.8.7 from its
+release wheel (checked by sha256), applies [the local patch](mlx/patches/omlx-0.8.7-local.diff),
+writes the model settings to `~/.local/share/local-ai/omlx-home/model_settings.json`, links
+`local-ai-mlx-server` and `local-ai-engine` into `~/.local/bin`, and starts the launch agent
+`com.<you>.local-ai-mlx` on 127.0.0.1:8091. `./install-mlx.sh --no-service` skips the launch
+agent. Nobody publishes these MLX builds, so build them once from the published weights:
+[mlx/README.md](mlx/README.md) (about 1.5 hours). Then add the `mlx` provider to opencode and
+make it the agent's default:
+
+```bash
+local-ai-engine mlx
+```
+
+### Switching engines
+
+```bash
+local-ai-engine status   # which engine the local agent uses, and what each server has loaded
+local-ai-engine llama    # back to llama.cpp
+local-ai-engine mlx      # MLX again
+```
+
+`local-ai-engine` rewrites the `model:` line of `~/.config/opencode/agents/local.md` (the
+previous file stays as `local.md.bak-local-ai-engine`) and unloads the 35B on the engine you
+leave. Restart opencode, or pick the agent again, to use the new default. Both providers stay in
+the model picker either way, so anyone can pick either build for a session.
+
+**Memory rule: never have a 35B model loaded on both engines at once.** Two 21-24 GB models do
+not fit a 48 GB Mac next to the usual apps. `local-ai-engine` unloads on every switch and the
+opencode plugin unloads every other local model before each request; from curl or a script,
+check `local-ai-engine status` first. The 27B Fable stays on llama.cpp.
+
+### The patch, and what is exposed
+
+oMLX 0.8.7 deletes the text `<s>`, `</s>`, `<pad>`, `[CLS]`, `<eos>` and similar from every
+answer, which breaks code: a regex group `(?P<s>\d+)` comes back as `(?P\d+)`. The patch limits
+that to Qwen's own control tokens. It also limits the server to local requests when
+`cors_origins` is `["localhost"]`, as llama.cpp does with `--cors-origins localhost`; the
+launcher writes that into oMLX's `settings.json`. `local-ai-mlx-server` refuses to start
+without the patch, and `install-mlx.sh` stops with an error if a new oMLX version no longer takes
+it.
+
+The server listens on 127.0.0.1 only, on one port, with no web UI (`--headless`). Its admin API
+needs a key and none is set, so it answers 401. oMLX also creates `~/.omlx/bin`, a symlink for
+its cluster mode, which is not used here.
+
+### Settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `LOCAL_AI_MLX_PORT` | `8091` | Port of the OpenAI-compatible API |
+| `LOCAL_AI_MLX_MEMORY_GB` | `36` | oMLX's memory guard ceiling; its automatic one refused the model with the usual apps open |
+| `LOCAL_AI_MLX_HOME` | `~/.local/share/local-ai/omlx-home` | oMLX's settings, model settings and caches |
+| `LOCAL_AI_MLX_MODELS` | `~/.cache/local-ai/mlx` | One folder per MLX model |
+
+Per-model settings are in `model_settings.json` in `LOCAL_AI_MLX_HOME`: thinking at `low`,
+`min_p` 0.05 (llama.cpp's default; oMLX's is 0, so without it the two engines sample
+differently), MTP on, the per-layer embedding table read from disk, a 128k context, and unloading
+after 30 idle minutes. Logs: `local-ai-logs --mlx` (same options as below).
 
 ## Logs
 
@@ -150,6 +242,17 @@ opencode sends one) and writing speed, the same way for any OpenAI-compatible se
 `eval.py` runs 7 coding tasks with tests, a tool edit, a long-context lookup and two refusal
 checks. `EVAL_BASE` points it at another server and `EVAL_EFFORT` sets the thinking level.
 
+The engine comparison in RESULTS.md (2026-12-20) used three more, the same way on both servers:
+
+```bash
+python3 -I bench/engine-bench.py http://127.0.0.1:8091/v1 <model> my-label results/my-label.jsonl
+bench/quality-round.sh http://127.0.0.1:8091 <model> my-label   # the <s> check, eval.py twice, roman_to_int 10 times
+bench/pass-rate.sh http://127.0.0.1:8091 <model> my-label 5     # every coding task and refusal prompt, 5 seeds
+```
+
+`engine-bench.py` reads fresh prompts of 5k to 125k tokens and times new code, an edit and a
+thinking answer. Results go to `results/`, which git ignores.
+
 ## Uninstall
 
 ```bash
@@ -157,9 +260,22 @@ launchctl bootout gui/$(id -u)/com.$(id -un).local-ai-server
 rm ~/Library/LaunchAgents/com.$(id -un).local-ai-server.plist ~/.local/bin/local-ai-server ~/.local/bin/local-ai-logs
 ```
 
+MLX only (switch the agent back first with `local-ai-engine llama`):
+
+```bash
+launchctl bootout gui/$(id -u)/com.$(id -un).local-ai-mlx
+rm ~/Library/LaunchAgents/com.$(id -un).local-ai-mlx.plist ~/.local/bin/local-ai-mlx-server ~/.local/bin/local-ai-engine
+rm -r ~/.local/share/local-ai/mlx-venv ~/.local/share/local-ai/omlx-home ~/.omlx   # and the models in ~/.cache/local-ai/mlx
+```
+
 ## Credits
 
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) and [Ollama](https://ollama.com)
+- [oMLX](https://github.com/jundot/omlx) (Apache 2.0); the MLX builds start from
+  [mlx-community/Qwen4-35B-A3B-oQ4e-mtp](https://huggingface.co/mlx-community/Qwen4-35B-A3B-oQ4e-mtp)
+- Qwen4 35B-A3B: [Qwen](https://huggingface.co/Qwen/Qwen4-35B-A3B) (Apache 2.0); the Fable-5
+  coding distill: [banyohavlusu23](https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF);
+  the abliteration LoRA: [SC117](https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF)
 - Fable Coder: [DavidAU](https://huggingface.co/DavidAU) and Nightmedia, built on
   [Qwen3.8 27B](https://huggingface.co/Qwen/Qwen3.8-27B); both Apache 2.0
 

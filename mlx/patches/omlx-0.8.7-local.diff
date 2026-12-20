@@ -1,0 +1,101 @@
+--- a/omlx/api/utils.py
++++ b/omlx/api/utils.py
+@@ -169,12 +169,10 @@
+ 
+ # Pattern to match special tokens that should be removed from output
+ SPECIAL_TOKENS_PATTERN = re.compile(
+-    r"<\|im_end\|>|<\|im_start\|>|<\|endoftext\|>|"
+-    r"<\|end\|>|<\|eot_id\|>|<\|start_header_id\|>|<\|end_header_id\|>|"
+-    r"<\|image\|>|<\|audio\|>|"  # Gemma 4 VLM special tokens
+-    r"\[e~\[|\]~b\]|\]~!b\[|\]!p~\[|\]!d~\[|"  # MiniMax M3 special tokens
+-    r"</s>|<s>|<pad>|\[PAD\]|\[SEP\]|\[CLS\]|"
+-    r"<eos>|<bos>|<end_of_turn>|<start_of_turn>"  # Gemma special tokens (fixes #1087)
++    # Local patch (local-ai): only Qwen's own special tokens. The stock list also removed
++    # literal "<s>", "</s>", "<pad>", "[CLS]", "[SEP]", "<eos>", "<bos>" from every answer, which
++    # corrupts code such as the regex (?P<s>\d+) or the HTML tag <s>.
++    r"<\|im_end\|>|<\|im_start\|>|<\|endoftext\|>"
+ )
+ 
+ 
+--- a/omlx/server.py
++++ b/omlx/server.py
+@@ -1491,6 +1491,68 @@
+                 signal.disconnect()
+ 
+         await self.app(scope, tracked_receive, tracked_send)
++
++
++# Local patch (local-ai): accept requests from this machine only. On when settings.json
++# has "cors_origins": ["localhost"], the rule of llama.cpp's --cors-origins localhost.
++# A request is accepted when:
++# - its Host names this machine,
++# - its Origin, when present, is this server,
++# - and Sec-Fetch-Site does not say it comes from another site.
++from urllib.parse import urlsplit as _urlsplit  # noqa: E402
++
++from starlette.datastructures import Headers as _Headers  # noqa: E402
++
++from .utils.network import is_loopback_bind_host as _is_loopback_host  # noqa: E402
++
++
++def _same_origin_request(headers: _Headers) -> bool:
++    host = headers.get("host", "")
++    try:
++        if not _is_loopback_host(_urlsplit(f"//{host}").hostname or ""):
++            return False
++        origin = headers.get("origin")
++        if origin is not None:
++            return _urlsplit(origin).netloc.lower() == host.lower()
++    except ValueError:
++        return False
++    return headers.get("sec-fetch-site") not in ("cross-site", "same-site")
++
++
++class SameOriginOnlyMiddleware:
++    def __init__(self, app):
++        self.app = app
++
++    async def __call__(self, scope, receive, send):
++        if scope["type"] not in ("http", "websocket"):
++            await self.app(scope, receive, send)
++            return
++        headers = _Headers(scope=scope)
++        if _same_origin_request(headers):
++            await self.app(scope, receive, send)
++            return
++        logger.warning(
++            "Rejected cross-origin request: %s %s host=%r origin=%r sec-fetch-site=%r",
++            scope.get("method", "WEBSOCKET"),
++            scope.get("path"),
++            headers.get("host"),
++            headers.get("origin"),
++            headers.get("sec-fetch-site"),
++        )
++        if scope["type"] == "websocket":
++            await send({"type": "websocket.close", "code": 1008})
++            return
++        response = JSONResponse(
++            status_code=403,
++            content={
++                "error": {
++                    "message": "Cross-origin request not allowed (cors_origins is localhost)",
++                    "type": "permission_error",
++                    "code": 403,
++                }
++            },
++        )
++        await response(scope, receive, send)
+ 
+ 
+ # Keep this outside response middleware so every consumer of ASGI ``receive``
+@@ -2702,6 +2764,10 @@
+         allow_headers=["*"],
+     )
+     logger.info(f"CORS origins: {cors_origins}")
++    # Local patch (local-ai): added last, so it runs first. See SameOriginOnlyMiddleware.
++    if cors_origins == ["localhost"]:
++        app.add_middleware(SameOriginOnlyMiddleware)
++        logger.info("Same-origin guard on: requests from other sites are refused")
+ 
+     # Initialize model settings manager
+     base_path = (

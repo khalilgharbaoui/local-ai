@@ -1,6 +1,7 @@
-// opencode plugin for local-ai. Keeps one local model in memory at a time (two 27B models
-// at once run a 48 GB Mac's GPU out of memory), adds the models the servers report to the
-// "local" and "ollama" providers, and gives the agent a local_ai_status tool.
+// opencode plugin for local-ai. Keeps one local model in memory at a time across llama.cpp,
+// oMLX and Ollama (two big models at once run a 48 GB Mac's GPU out of memory), adds the
+// models the servers report to the "local" and "ollama" providers, and gives the agent a
+// local_ai_status tool.
 // Load it from opencode.json: "plugin": ["file:///path/to/local-ai/opencode-plugin"]
 // Works in opencode 1.x (server) and 2.x (setup).
 import { execFile } from "node:child_process"
@@ -10,11 +11,13 @@ import { promisify } from "node:util"
 
 const LLAMA_URL = process.env.LOCAL_AI_URL ?? "http://127.0.0.1:8090"
 const OLLAMA_URL = process.env.OLLAMA_URL ?? "http://127.0.0.1:11434"
+const MLX_URL = process.env.LOCAL_AI_MLX_URL ?? "http://127.0.0.1:8091"
 const LLAMA_PROVIDER = process.env.LOCAL_AI_PROVIDER ?? "local"
 const OLLAMA_PROVIDER = process.env.LOCAL_AI_OLLAMA_PROVIDER ?? "ollama"
+const MLX_PROVIDER = process.env.LOCAL_AI_MLX_PROVIDER ?? "mlx"
 const STATUS_TOOL = "local_ai_status"
 const STATUS_DESCRIPTION =
-  "Show which local models are loaded (llama.cpp router and Ollama) and the latest local-ai-server events and errors. Use it when the user asks about the local model server, its state or its logs."
+  "Show which local models are loaded (llama.cpp router, oMLX and Ollama) and the latest local-ai-server events and errors. Use it when the user asks about the local model server, its state or its logs."
 
 async function request(url, body) {
   try {
@@ -45,11 +48,16 @@ async function ollamaLoaded() {
   return ((await request(`${OLLAMA_URL}/api/ps`))?.models ?? []).map((model) => model.name)
 }
 
+async function mlxLoaded() {
+  const models = (await request(`${MLX_URL}/v1/models/status`))?.models ?? []
+  return models.filter((model) => model.loaded || model.is_loading).map((model) => model.id)
+}
+
 const isLoaded = (model) => ["loaded", "loading"].includes(model.status?.value)
 const isEmbedding = (name) => name.includes("embed")
-const isLocalProvider = (providerID) => providerID === LLAMA_PROVIDER || providerID === OLLAMA_PROVIDER
+const isLocalProvider = (providerID) => [LLAMA_PROVIDER, OLLAMA_PROVIDER, MLX_PROVIDER].includes(providerID)
 
-// Unload every chat model on both engines except the one about to answer.
+// Unload every chat model on every engine except the one about to answer.
 async function makeRoom(providerID, modelID) {
   const unloaded = []
   for (const model of (await llamaModels()).filter(isLoaded)) {
@@ -60,11 +68,16 @@ async function makeRoom(providerID, modelID) {
     if ((providerID === OLLAMA_PROVIDER && name === modelID) || isEmbedding(name)) continue
     if (await request(`${OLLAMA_URL}/api/generate`, { model: name, keep_alive: 0 })) unloaded.push(`Ollama ${name}`)
   }
-  // Both engines unload in the background; wait until the memory is free before the next
-  // model loads, so the two never overlap.
+  for (const id of await mlxLoaded()) {
+    if (providerID === MLX_PROVIDER && id === modelID) continue
+    if (await request(`${MLX_URL}/v1/models/${encodeURIComponent(id)}/unload`, {})) unloaded.push(`oMLX ${id}`)
+  }
+  // The engines unload in the background; wait until the memory is free before the next
+  // model loads, so two never overlap.
   const gone = async () =>
     !(await llamaModels()).some((model) => isLoaded(model) && unloaded.includes(`llama.cpp ${model.id}`)) &&
-    !(await ollamaLoaded()).some((name) => unloaded.includes(`Ollama ${name}`))
+    !(await ollamaLoaded()).some((name) => unloaded.includes(`Ollama ${name}`)) &&
+    !(await mlxLoaded()).some((id) => unloaded.includes(`oMLX ${id}`))
   for (let waited = 0; unloaded.length && waited < 15_000 && !(await gone()); waited += 250) {
     await new Promise((resolve) => setTimeout(resolve, 250))
   }
@@ -76,6 +89,7 @@ async function status() {
   const lines = [
     `llama.cpp (${LLAMA_URL}): ${llama.length ? llama.map((model) => `${model.id} ${model.status?.value ?? "?"}`).join(", ") : "not reachable"}`,
     `Ollama (${OLLAMA_URL}) loaded: ${(await ollamaLoaded()).join(", ") || "none"}`,
+    `oMLX (${MLX_URL}) loaded: ${(await mlxLoaded()).join(", ") || "none"}`,
   ]
   try {
     const { stdout } = await promisify(execFile)(join(homedir(), ".local/bin/local-ai-logs"), ["-e"])

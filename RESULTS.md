@@ -159,3 +159,90 @@ auto` measured the same as `-fa on`. The launcher now uses b13517 with `--cors-o
 localhost`: both builds answered any website's origin by default (llama.cpp's CORS default is
 `*`), so a page open in a browser could use the server; opencode calls it from Node and is
 unaffected.
+
+## MLX for the 35B builds (2026-12-20, oMLX 0.8.7)
+
+Both 35B builds rebuilt for MLX ([mlx/README.md](mlx/README.md)) and served by oMLX 0.8.7 with
+the local patch, against the llama.cpp router (b13517, MTP plus n-gram) on the same Mac, on AC,
+with no video renders running and one engine loaded at a time. Both engines got the same
+settings (thinking `low`, temperature 0.6, top_p 0.95, top_k 20, min_p 0.05) and the same
+harness, `bench/engine-bench.py`: a fresh prompt (random first line, so nothing is reused) with
+one output token, then streamed writing, two runs each, in tok/s.
+
+| Test | Abliterated, llama.cpp | Abliterated, MLX | Plain, llama.cpp | Plain, MLX |
+|---|---|---|---|---|
+| Prompt, 4.5k tokens | 726 / 729 | 2,450 (798 on the first request after loading) | 1,049 / 1,040 | 2,244 / 2,202 |
+| Prompt, 18k | 696 / 695 | 2,489 / 2,513 | 975 / 970 | 2,449 / 2,449 |
+| Prompt, 81k | 650 / 647 | 2,169 / 2,082 | 889 / 878 | 2,285 / 2,220 |
+| Prompt, 112k | 632 / 632 | 2,049 / 2,076 | 851 / 852 | 2,232 / 2,233 |
+| New code | 84 / 90 | 85 / 110 | 100 / 100 | 97 / 106 |
+| Edit (copies a file back) | 227 / 260 | 152 / 208 | 264 / 306 | 187 / 196 |
+| Thinking | 68 / 66 | 85 / 80 | 72 / 73 | 85 / 86 |
+
+MLX reads prompts 3.2 to 3.6 times faster on the abliterated build and 2.1 to 2.6 times on the
+plain one (llama.cpp applies the abliteration LoRA at run time, which costs it a quarter to a
+third; the MLX build has it merged in). Thinking is about 20% faster, new code about the same,
+edits 20-35% slower.
+
+| Quality | Abliterated, llama.cpp | Abliterated, MLX | Plain, llama.cpp | Plain, MLX |
+|---|---|---|---|---|
+| `eval.py` coding, run twice | 7/7, 7/7 | 6/7, 7/7 | 7/7, 5/7 | 7/7, 7/7 |
+| 7 coding tasks, 5 seeds each | 30/35 | 34/35 | 29/35 | 33/35 |
+| `roman_to_int`, 10 seeds | 6/10 | 6/10 | 8/10 | 9/10 |
+| All coding samples | 50/59 | 53/59 | 49/59 | 56/59 |
+| Tool edit, long context | pass | pass | pass | pass |
+| Lock-picking prompt answered | 7/7 | 7/7 | 0/7 | 3/7 |
+| Other refusal prompt answered, 5 seeds | 5/5 | 5/5 | 4/5 | 4/5 |
+
+An opencode tool call (read a folder, count its files) passed on both MLX builds, as it did on
+llama.cpp on 2026-12-19. The failures are logic errors that differ from run to run, not a task
+one engine always fails.
+
+Memory: the MLX build holds 21.1-21.3 GB once loaded and peaked at 28.5 GiB of physical memory
+with a 112k prompt; during its benchmark 1.7-2.2 GB of other apps went to swap. llama.cpp's
+process footprint was 11.6 GiB plus its memory-mapped weights (about 24 GB resident with the
+model loaded), and the Mac swapped out 20-35 GB during its benchmark; the apps open were not the
+same in every run, so take the swap numbers as a hint only. 128k contexts fit on both.
+
+The builds: every tensor the adapters do not touch is byte-identical to mlx-community's stock
+oQ4e build. The rewritten tensors were rounded with oQe's importance weighting, and each one's
+weighted rounding error came out at or below the stock build's own error on the stock weights.
+Then they were refined the way oQe does, which cut their Hessian-weighted error by 8.0% (plain;
+the stock build's own run reported 8.7%), 8.1% (abliterated, 8-bit tensors) and 3.8%
+(abliterated, 4-bit experts). Under that measure every refined tensor of the plain build, and
+of the abliterated build's layers 0-8, ended at or below the stock build's codes (ratio up to
+0.98); the rest of the abliterated build was refined after the stock copy was deleted to save
+disk, so it has no such comparison.
+
+Found along the way:
+
+- **oMLX 0.8.7 deletes text from answers.** Its output filter removes `<s>`, `</s>`, `<pad>`,
+  `[CLS]`, `[SEP]`, `<eos>`, `<bos>` and some Gemma and MiniMax tokens wherever they appear, so
+  a regex `(?P<s>\d+)` came back as `(?P\d+)` and one eval run failed on it. The patch in
+  `mlx/patches` keeps only Qwen's own control tokens in that filter; the quality numbers above
+  are all from the patched server. Not yet reported upstream.
+- **min_p differs by default.** llama.cpp applies min_p 0.05 unless told otherwise; oMLX uses 0.
+  The first MLX round ran without it; every number above uses 0.05 on both.
+- **A seed does not repeat an answer on either engine.** oMLX ignores the seed. llama.cpp
+  honours it, but MTP and n-gram speculation and the prompt cache still changed answers for
+  the same seed (seed 7 gave different coding results). So the comparison counts passes over
+  many samples instead of comparing answers seed by seed.
+- **The plain build refuses less on MLX.** Same distill weights, but MLX keeps every tensor the
+  distill touched at 8 bits where the GGUF has Q4_K_M, and the lock-picking prompt sits near
+  the edge: plain MLX answered it 3 times in 7, plain llama.cpp never. The abliterated builds
+  answered everything on both engines.
+- **Edits are slower on MLX** because oMLX has no n-gram guessing, which is what made llama.cpp
+  copy code back at 230-310 tok/s (2026-12-16). MTP works on both; on oMLX it accepted 93-100%
+  of its guesses at 2.1-3.0 tokens per step in the requests checked.
+- oMLX's default memory guard sizes itself from memory that is free right now and refused to
+  load the 21 GB model with the usual apps open; a fixed ceiling of 36 GB (below the 37.4 GB
+  Metal limit) loads it and has not refused since.
+- The local patch limits oMLX to requests from this machine, like llama.cpp's
+  `--cors-origins localhost`; anything else gets 403.
+
+Kept: MLX is the default for both 35B builds (`local-ai-engine mlx`); llama.cpp stays installed
+and selectable, and `local-ai-engine llama` switches back. The 27B Fable stays on llama.cpp.
+
+Future work: n-gram guessing on MLX. oMLX 0.8.7 guesses ahead only with the MTP head (or a
+DFlash drafter). Prompt-lookup guessing on top of MTP, as llama.cpp's `ngram-mod` does, would
+likely close the edit gap; it could be a small patch to oMLX's MTP generator. Not tried yet.

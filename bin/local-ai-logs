@@ -4,8 +4,13 @@
 #   local-ai-logs 1000     last 1000 lines
 #   local-ai-logs -f       follow live (Ctrl+C to stop)
 #   local-ai-logs -e       only warnings, errors and keep-awake/start events
+#   local-ai-logs --mlx    the same for local-ai-mlx-server (oMLX), with any option above
 set -euo pipefail
 dir="$HOME/Library/Logs/local-ai-server"
+if [ "${1:-}" = "--mlx" ]; then
+  dir="$HOME/Library/Logs/local-ai-mlx"
+  shift
+fi
 files=()
 for index in 5 4 3 2 1; do [ -f "$dir/server.log.$index" ] && files+=("$dir/server.log.$index"); done
 [ -f "$dir/server.log" ] && files+=("$dir/server.log")
@@ -13,6 +18,6 @@ for index in 5 4 3 2 1; do [ -f "$dir/server.log.$index" ] && files+=("$dir/serv
 
 case "${1:-}" in
   -f) exec tail -n 50 -F "$dir/server.log" ;;
-  -e) cat "${files[@]}" | grep -a -E ' [EW] |local-ai-server:|GGML_ASSERT|error' | tail -n 200 ;;
+  -e) cat "${files[@]}" | grep -a -E ' [EW] | - (WARNING|ERROR|CRITICAL) - |local-ai-(mlx-)?server:|GGML_ASSERT|error' | tail -n 200 ;;
   *)  cat "${files[@]}" | tail -n "${1:-200}" ;;
 esac

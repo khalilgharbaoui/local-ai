@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Local OpenAI-compatible server for the MLX builds of the Qwen4 35B models (opencode's "mlx"
+# provider): oMLX 0.8.7 on 127.0.0.1:8091, serving every model folder in ~/.cache/local-ai/mlx.
+# It reads prompts about three times faster than llama.cpp (RESULTS.md). The llama.cpp router
+# (local-ai-server, port 8090) keeps running beside it; never have a 35B model loaded on both
+# at once (local-ai-engine and the opencode plugin unload the other one).
+#   local-ai-mlx-server
+#   LOCAL_AI_MLX_PORT=9001 local-ai-mlx-server
+#   LOCAL_AI_MLX_MEMORY_GB=36 local-ai-mlx-server   oMLX's memory guard ceiling (default 36)
+# Extra arguments go to omlx serve. Per-model settings (thinking level, min_p, MTP, context,
+# idle unload after 30 minutes) are in $LOCAL_AI_MLX_HOME/model_settings.json, written from
+# config/mlx-model-settings.json by install-mlx.sh.
+set -euo pipefail
+
+port="${LOCAL_AI_MLX_PORT:-8091}"
+memory_gb="${LOCAL_AI_MLX_MEMORY_GB:-36}"
+venv="${LOCAL_AI_MLX_VENV:-$HOME/.local/share/local-ai/mlx-venv}"
+home="${LOCAL_AI_MLX_HOME:-$HOME/.local/share/local-ai/omlx-home}"
+models="${LOCAL_AI_MLX_MODELS:-$HOME/.cache/local-ai/mlx}"
+python="$venv/bin/python"
+log() { printf '%s local-ai-mlx-server: %s\n' "$(date '+%F %T')" "$*" >&2; }
+
+if [ ! -x "$venv/bin/omlx" ]; then
+  log "$venv/bin/omlx is missing; run install-mlx.sh"
+  exit 1
+fi
+
+# oMLX 0.8.7 as released deletes "<s>", "</s>", "<pad>" and similar text from every answer,
+# which breaks code. mlx/patches fixes that and limits the server to local requests; refuse to
+# serve without it (an oMLX upgrade replaces the patched files).
+site=$("$python" -I -c 'import omlx, pathlib; print(pathlib.Path(omlx.__file__).parent)')
+for file in api/utils.py server.py; do
+  if ! grep -q 'Local patch (local-ai)' "$site/$file"; then
+    log "$site/$file lacks the local patch; run install-mlx.sh"
+    exit 1
+  fi
+done
+
+# Local requests only, like llama.cpp's --cors-origins localhost: the patch turns this on for
+# exactly this value. oMLX has no flag for it, so it goes into settings.json (mode 600,
+# because oMLX keeps its session secret there).
+mkdir -p "$home/cache"
+"$python" -I - "$home/settings.json" <<'PY'
+import json
+import os
+import sys
+
+path = sys.argv[1]
+settings = json.load(open(path)) if os.path.exists(path) else {"version": "1.0"}
+server = settings.setdefault("server", {})
+if server.get("cors_origins") != ["localhost"]:
+    server["cors_origins"] = ["localhost"]
+    temporary = path + ".tmp"
+    with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as handle:
+        json.dump(settings, handle, indent=2)
+        handle.write("\n")
+    os.replace(temporary, path)
+PY
+
+if pmset -g batt | grep -q "'Battery Power'" && pmset -g | grep -q -E '^ *(powermode|lowpowermode) +1'; then
+  echo "local-ai-mlx-server: on battery in Low Power Mode, expect much slower answers (plug in, or set battery power mode to Automatic)" >&2
+fi
+
+log "starting: port=$port memory_gb=$memory_gb home=$home models=$models service=${LOCAL_AI_SERVICE:-0}"
+
+# As a login service (LOCAL_AI_SERVICE=1, see launchd/local-ai-mlx.plist) keep the Mac awake
+# only while a model is loaded, as local-ai-server does. Run by hand, caffeinate wraps it.
+launcher=(caffeinate -i)
+if [ "${LOCAL_AI_SERVICE:-0}" = 1 ]; then
+  launcher=()
+  server_pid=$$
+  (
+    awake=0
+    while kill -0 "$server_pid" 2>/dev/null; do
+      if curl -s -m 3 "http://127.0.0.1:$port/v1/models/status" | grep -q '"loaded": *true'; then
+        [ "$awake" = 1 ] || { log "model loaded, keeping the Mac awake"; awake=1; }
+        caffeinate -i -t 120
+      else
+        [ "$awake" = 0 ] || { log "model unloaded, the Mac may sleep again"; awake=0; }
+        sleep 15
+      fi
+    done
+  ) &
+fi
+
+# --headless: no web admin UI. --max-concurrent-requests 1: opencode's title request waits
+# instead of sharing the GPU, as with llama.cpp's -np 1. --memory-guard-gb: oMLX's default
+# guard sizes itself from free memory and refused the 21 GB model with the usual apps open.
+# The paged SSD cache stays small so it cannot eat the disk.
+cd "$home"
+exec ${launcher[@]+"${launcher[@]}"} "$venv/bin/omlx" serve \
+  --model-dir "$models" --host 127.0.0.1 --port "$port" --base-path "$home" \
+  --no-hf-cache --headless --max-concurrent-requests 1 --memory-guard-gb "$memory_gb" \
+  --paged-ssd-cache-dir "$home/cache" --paged-ssd-cache-max-size 2GB --log-level info "$@"

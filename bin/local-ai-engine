@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# Choose the engine behind the opencode "local" agent's default model: the MLX build on oMLX
+# (local-ai-mlx-server, port 8091) or the llama.cpp build (local-ai-server, port 8090).
+#   local-ai-engine status    the agent's model, and what each server has loaded
+#   local-ai-engine mlx       the agent uses the MLX build
+#   local-ai-engine llama     the agent uses the llama.cpp build (the way back)
+# Both providers stay in opencode's model picker either way: this only rewrites the agent's
+# "model:" line (the previous file is kept as <agent>.bak-local-ai-engine) and unloads the
+# 35B on the engine you leave, so the two 35B builds never sit in memory together. Restart
+# opencode, or pick the agent again, to use the new default.
+#   LOCAL_AI_AGENT        agent file (default ~/.config/opencode/agents/local.md)
+#   LOCAL_AI_MLX_MODEL    model written for mlx (default the abliterated MLX build)
+#   LOCAL_AI_LLAMA_MODEL  model written for llama (default the abliterated llama.cpp build)
+set -euo pipefail
+agent="${LOCAL_AI_AGENT:-$HOME/.config/opencode/agents/local.md}"
+mlx_model="${LOCAL_AI_MLX_MODEL:-mlx/Qwen4-35B-A3B-Fable-5-Coding-Distilled-abliterated-oQ4e-mtp}"
+llama_model="${LOCAL_AI_LLAMA_MODEL:-local/qwen4-35b-a3b-fable-distill-abliterated}"
+mlx_url="http://127.0.0.1:${LOCAL_AI_MLX_PORT:-8091}"
+llama_url="http://127.0.0.1:${LOCAL_AI_PORT:-8090}"
+
+usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+
+# The model line of the agent's front matter (between the first two "---" lines).
+agent_model() {
+  awk '/^---[[:space:]]*$/ { fences++; next } fences == 1 && /^model:/ { sub(/^model:[[:space:]]*/, ""); print; exit }' "$agent"
+}
+
+set_agent_model() {
+  local model="$1" temporary
+  [ -f "$agent" ] || { echo "local-ai-engine: $agent not found (set LOCAL_AI_AGENT)" >&2; exit 1; }
+  if [ "$(agent_model)" = "$model" ]; then
+    echo "agent already uses $model"
+    return
+  fi
+  temporary=$(mktemp "$agent.XXXXXX")
+  awk -v model="$model" '
+    /^---[[:space:]]*$/ { fences++ }
+    fences == 1 && !done && /^model:/ { print "model: " model; done = 1; next }
+    { print }
+    END { if (!done) exit 3 }
+  ' "$agent" > "$temporary" || { rm -f "$temporary"; echo "local-ai-engine: no model: line in the front matter of $agent" >&2; exit 1; }
+  cp -p "$agent" "$agent.bak-local-ai-engine"
+  chmod "$(stat -f %Lp "$agent")" "$temporary"
+  mv "$temporary" "$agent"
+  echo "agent now uses $model (previous file: $agent.bak-local-ai-engine)"
+}
+
+# Model ids the llama.cpp router has loaded or is loading.
+llama_loaded() {
+  curl -s -m 3 "$llama_url/models" | python3 -I -c '
+import json, sys
+try:
+    models = json.load(sys.stdin).get("data", [])
+except ValueError:
+    models = []
+for model in models:
+    if (model.get("status") or {}).get("value") in ("loaded", "loading"):
+        print(model["id"])'
+}
+
+# Model ids oMLX has loaded or is loading.
+mlx_loaded() {
+  curl -s -m 3 "$mlx_url/v1/models/status" | python3 -I -c '
+import json, sys
+try:
+    models = json.load(sys.stdin).get("models", [])
+except ValueError:
+    models = []
+for model in models:
+    if model.get("loaded") or model.get("is_loading"):
+        print(model["id"])'
+}
+
+reachable() { curl -s -m 3 -o /dev/null "$1"; }
+
+# Unload the given engine's 35B models and wait (up to 30 s) until they are gone.
+unload_35b() {
+  local engine="$1" ids id waited=0
+  if [ "$engine" = llama ]; then
+    reachable "$llama_url/models" || { echo "llama.cpp router not running, nothing to unload"; return; }
+    ids=$(llama_loaded | grep -i '35b' || true)
+  else
+    reachable "$mlx_url/health" || { echo "oMLX not running, nothing to unload"; return; }
+    ids=$(mlx_loaded | grep -i '35b' || true)
+  fi
+  [ -n "$ids" ] || { echo "no 35B loaded on $engine"; return; }
+  for id in $ids; do
+    if [ "$engine" = llama ]; then
+      curl -s -m 30 -o /dev/null -X POST "$llama_url/models/unload" -H 'Content-Type: application/json' -d "{\"model\":\"$id\"}"
+    else
+      curl -s -m 30 -o /dev/null -X POST "$mlx_url/v1/models/$id/unload"
+    fi
+    echo "unloading $id on $engine"
+  done
+  while [ "$waited" -lt 30 ]; do
+    if [ "$engine" = llama ]; then ids=$(llama_loaded | grep -i '35b' || true); else ids=$(mlx_loaded | grep -i '35b' || true); fi
+    [ -z "$ids" ] && { echo "unloaded"; return; }
+    sleep 1; waited=$((waited + 1))
+  done
+  echo "local-ai-engine: still loaded on $engine after 30 s: $ids" >&2
+  exit 1
+}
+
+status() {
+  local model engine="other" ids
+  model=$(agent_model 2>/dev/null || true)
+  case "$model" in
+    mlx/*) engine="MLX (oMLX, $mlx_url)" ;;
+    local/*) engine="llama.cpp ($llama_url)" ;;
+  esac
+  echo "agent:        $agent"
+  echo "model:        ${model:-none} -> $engine"
+  if reachable "$llama_url/models"; then
+    ids=$(llama_loaded | paste -sd ' ' -)
+    echo "llama.cpp:    up, loaded: ${ids:-none}"
+  else
+    echo "llama.cpp:    not running ($llama_url)"
+  fi
+  if reachable "$mlx_url/health"; then
+    ids=$(mlx_loaded | paste -sd ' ' -)
+    echo "oMLX:         up, loaded: ${ids:-none}"
+  else
+    echo "oMLX:         not running ($mlx_url)"
+  fi
+}
+
+case "${1:-status}" in
+  mlx)
+    unload_35b llama
+    set_agent_model "$mlx_model"
+    ;;
+  llama)
+    unload_35b mlx
+    set_agent_model "$llama_model"
+    ;;
+  status) status ;;
+  -h|--help|help) usage ;;
+  *) usage 1 >&2 ;;
+esac

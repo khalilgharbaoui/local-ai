@@ -1,0 +1,27 @@
+{
+  "version": 4,
+  "models": {
+    "Qwen4-35B-A3B-Fable-5-Coding-Distilled-oQ4e-mtp": {
+      "trust_remote_code": true,
+      "mtp_enabled": true,
+      "qwen4_ple_ssd_offload": true,
+      "max_context_window": 131072,
+      "chat_template_kwargs": {
+        "reasoning_effort": "low"
+      },
+      "min_p": 0.05,
+      "ttl_seconds": 1800
+    },
+    "Qwen4-35B-A3B-Fable-5-Coding-Distilled-abliterated-oQ4e-mtp": {
+      "trust_remote_code": true,
+      "mtp_enabled": true,
+      "qwen4_ple_ssd_offload": true,
+      "max_context_window": 131072,
+      "chat_template_kwargs": {
+        "reasoning_effort": "low"
+      },
+      "min_p": 0.05,
+      "ttl_seconds": 1800
+    }
+  }
+}

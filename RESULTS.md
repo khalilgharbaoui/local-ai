@@ -231,9 +231,10 @@ Found along the way:
   distill touched at 8 bits where the GGUF has Q4_K_M, and the lock-picking prompt sits near
   the edge: plain MLX answered it 3 times in 7, plain llama.cpp never. The abliterated builds
   answered everything on both engines.
-- **Edits are slower on MLX** because oMLX has no n-gram guessing, which is what made llama.cpp
-  copy code back at 230-310 tok/s (2026-12-16). MTP works on both; on oMLX it accepted 93-100%
-  of its guesses at 2.1-3.0 tokens per step in the requests checked.
+- **Edits are slower on MLX.** This section first put that down to oMLX having no n-gram
+  guessing; that was wrong. oMLX 0.8.7 has it ("context copy") and it fires on these builds;
+  what costs the time is checking the guesses (see the n-gram section below). MTP works on both;
+  on oMLX it accepted 93-100% of its guesses at 2.1-3.0 tokens per step in the requests checked.
 - oMLX's default memory guard sizes itself from memory that is free right now and refused to
   load the 21 GB model with the usual apps open; a fixed ceiling of 36 GB (below the 37.4 GB
   Metal limit) loads it and has not refused since.
@@ -243,6 +244,90 @@ Found along the way:
 Kept: MLX is the default for both 35B builds (`local-ai-engine mlx`); llama.cpp stays installed
 and selectable, and `local-ai-engine llama` switches back. The 27B Fable stays on llama.cpp.
 
-Future work: n-gram guessing on MLX. oMLX 0.8.7 guesses ahead only with the MTP head (or a
-DFlash drafter). Prompt-lookup guessing on top of MTP, as llama.cpp's `ngram-mod` does, would
-likely close the edit gap; it could be a small patch to oMLX's MTP generator. Not tried yet.
+Future work, as written that day: n-gram guessing on MLX. That turned out to exist already;
+the next section is what was tried instead.
+
+## n-gram guessing on MLX (2026-12-20, oMLX 0.8.7)
+
+The aim: edits on the MLX builds as fast as on llama.cpp, without changing any answer (the same
+text at temperature 0 with the change on and off; above 0, the same sampling distribution).
+
+**oMLX already guesses with n-grams.** Its "context copy" (`omlx/patches/mlx_lm_mtp/context_copy.py`,
+added for [#4101](https://github.com/jundot/omlx/issues/4101)) indexes the conversation by
+3-grams, starts copying after 12 matching tokens, guesses 7 tokens and then 15 once a guess was
+taken whole and 64 tokens match, and pauses after 4 misses in a row. MTP's verify step checks the
+copy: equal tokens at temperature 0, and above 0 the copy counts as a draft with all its weight
+on one token, so the usual rejection rule keeps the distribution. On the edit test it fired, and
+974 of 995 copied tokens were accepted. The guesses were not what was missing.
+
+**Checking the guesses is what costs.** On these builds oMLX checks every row of a guess window
+with the same arithmetic as plain decoding, which is why the text cannot change, and that makes a
+window cost about linear in its rows. Warm, per window: 1 row 15 ms, 8 rows 37 ms, 10 rows 48 ms,
+12 rows 49 ms, 13 to 16 rows 61-68 ms (odd counts above 10 are slower too). Each extra row costs
+about 3 ms, spread over the linear-attention layers, the experts, full attention and the
+hyper-connections, so no single kernel holds the gap.
+
+**The patch** (`mlx/patches/omlx-0.8.7-ngram.diff`) adds two per-model settings, both off unless
+set:
+
+- `context_copy`: how the copy guesses. Tuned to `{"max_copy": 11, "wide_match": 16,
+  "resume_match": 4}`: long guesses of 11 tokens (a 12-row window sits before the cost step at
+  13), long guesses after 16 matching tokens instead of 64, and after an edit, copy again as soon
+  as 4 tokens match near where the last copy stopped (upstream waits for 12).
+- `verify_expert_order_rows`: from 8 rows on, a verify window reads each expert's weights once
+  for every row that chose it. The arithmetic per row is unchanged, so the result is
+  bit-identical; the patch compares it with the unsorted path the first time and turns itself
+  off with a warning if they ever differ. A 16-row window picks about 51 distinct experts for its
+  128 row-expert pairs; the window went from 66 to 63.7 ms.
+
+Tested on a second server (127.0.0.1:8092, its own venv), one 35B loaded at a time, on AC, with
+no video renders (a round that overlapped one was thrown away and run again). The test server
+wrote one line per guess cycle to a file in every run, off and on, which costs well under 1%.
+Three rounds of
+off and on in turn, restarting the server between, medians in tok/s (temperature 0: one run per
+round; 0.6: two):
+
+| Test | Abliterated, off | Abliterated, on | Plain, off | Plain, on |
+|---|---|---|---|---|
+| Edit, temperature 0 | 208.9 | 225.4 | 211.5 | 222.0 |
+| Edit, 0.6 | 196.0 | 205.4 | 192.0 | 210.6 |
+| New code, 0 | 119.4 | 112.2 | 115.5 | 114.6 |
+| New code, 0.6 | 100.8 | 100.7 | 101.7 | 100.3 |
+| Thinking, 0 | 88.6 | 88.0 | 88.4 | 82.6 |
+| Thinking, 0.6 | 78.0 | 76.1 | 79.4 | 80.8 |
+| Prompt, 5k tokens | 2,453 | 2,426 | 2,442 | 2,362 |
+
+Edits got 5-10% faster. The rest moved within run-to-run noise (MTP's depth controller times
+itself, so the same text takes different paths): the abliterated code median at 0 fell on one
+slow run (102 against 112-119), plain thinking fell at 0 and rose at 0.6, and the patch does not
+touch prompt reading. At temperature 0 the text was identical off and on, on all three tasks and
+both builds (digests: abliterated code e55e177d5b2f, edit cf312a3c9e9c, thinking 840555c7db69;
+plain code 91caee691ee1, edit cf312a3c9e9c, thinking 4c4799ebd2f0).
+
+Against llama.cpp in the same session (the edit test, 3 runs at temperature 0 and 3 at 0.6, two
+rounds, engines in turn):
+
+| Edit test, medians in tok/s | llama.cpp | MLX, patch on |
+|---|---|---|
+| Abliterated, temperature 0 | 257.1 | 226.3 |
+| Abliterated, 0.6 | 258.8 | 202.9 |
+| Plain, temperature 0 | 282.7 | 208.5 |
+| Plain, 0.6 | 288.3 | 190.2 |
+
+All 48 runs wrote the same text (cf312a3c9e9c) on both engines.
+
+With the patch on, `bench/pass-rate.sh` (7 coding tasks and the two refusal prompts, 5 runs
+each): abliterated 35/35 coding and 5/5, 5/5 on the refusal prompts (without it, earlier that
+day: 34/35, 5/5, 5/5); plain 28/35, 5/5, 3/5 (without: 33/35, 4/5, 2/5). The plain build's
+misses were the kinds it makes without the patch (topo_sort reporting a cycle, an empty duration,
+a non-canonical numeral), so a control ran the three tasks that dropped, off and on in turn in
+the same session, 10 runs each: 25/30 off, 25/30 on. That is sampling noise, as it should be: the
+patch changes which tokens are guessed, not which are accepted.
+
+Not switched on: lossless and 5-10% faster on edits, but still 12-35% behind llama.cpp, which was
+the bar. The patch stays in the repo and `install-mlx.sh` applies it, but
+`config/mlx-model-settings.json` leaves both settings out, so oMLX keeps its upstream rule. To
+try it, add the two settings above to a model in `model_settings.json` and restart the server.
+Closing the rest of the gap needs verify windows that cost less per row, which on this model
+means batched arithmetic that differs from plain decoding and could change the text at
+temperature 0.

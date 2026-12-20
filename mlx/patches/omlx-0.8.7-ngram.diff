@@ -1,0 +1,447 @@
+--- a/omlx/model_settings.py
++++ b/omlx/model_settings.py
+@@ -671,6 +671,14 @@
+     # Draft exactly this many tokens every cycle, with no adaptive controller.
+     # Takes precedence over mtp_adaptive_max_depth; None = adaptive.
+     mtp_fixed_depth: Optional[int] = None
++    # Local patch (local-ai): Lightning MTP edit speed. ``context_copy`` sets
++    # the prompt-lookup copy policy (the CopyPolicy fields in
++    # patches/mlx_lm_mtp/context_copy.py; None = the upstream rule).
++    # ``verify_expert_order_rows`` runs the routed experts of verify windows
++    # with at least this many rows in expert order (None = off). Neither
++    # changes the output, only how fast it comes.
++    context_copy: Optional[dict] = None
++    verify_expert_order_rows: Optional[int] = None
+ 
+     # VLM MTP speculative decoding via external MTP drafter (mlx-vlm f96138e+).
+     # Supported drafter types: gemma4_assistant (for Gemma 4 VLMs), qwen3_5_mtp
+--- a/omlx/patches/mlx_lm_mtp/context_copy.py
++++ b/omlx/patches/mlx_lm_mtp/context_copy.py
+@@ -20,11 +20,16 @@
+ verbatim for the configured match length and the previous copy was accepted whole
+ (text being copied out, like an edited file, rather than a repeated pattern
+ whose details change every few lines).
++
++Local patch (local-ai): ``configure`` sets a per-model ``CopyPolicy`` (copy
++widths, match lengths, and resuming a copy right after an edit). Its defaults
++are the rule above.
+ """
+ 
+ from __future__ import annotations
+ 
+-from typing import Dict, List, Sequence
++from dataclasses import dataclass, fields
++from typing import Dict, List, Optional, Sequence
+ 
+ import numpy as np
+ 
+@@ -49,6 +54,74 @@
+ _KEY_BITS = 20
+ 
+ 
++@dataclass(frozen=True)
++class CopyPolicy:
++    """Local patch (local-ai): which copies to propose.
++
++    Every field only changes which tokens are proposed. The target verifies
++    each one (exact equality when greedy, the one-hot Leviathan/Chen rule
++    when sampled), so no value changes the output, only the verify windows.
++    """
++
++    # Most tokens a verbatim (wide) copy proposes; at most MAX_COPY.
++    max_copy: int = MAX_COPY
++    # Tokens a copy proposes before the run proves verbatim.
++    narrow_copy: int = _NARROW_COPY
++    # Backward match a copy needs from anywhere in the context.
++    enter_match: int = _ENTER_MATCH
++    # Match length that allows wide copies once the last copy was accepted
++    # whole; None keeps the upstream rule (64, or 16 for drafters that ask).
++    wide_match: Optional[int] = None
++    # Resume after an edit: when a verbatim (wide) copy stopped at source
++    # position p, a tail of this many tokens that matches the source within
++    # resume_window tokens after p copies again (0 = off). The model has
++    # rejoined the text it was copying out, so a short match is enough there.
++    # A narrow copy that misses (a repeated pattern) sets no resume point.
++    resume_match: int = 0
++    resume_window: int = 64
++
++
++_POLICY = CopyPolicy()
++
++
++def configure(settings: Optional[dict]) -> CopyPolicy:
++    """Set the copy policy for requests that start after this call.
++
++    ``settings`` maps CopyPolicy field names to integers; None or {} restores
++    the upstream rule. Unknown keys raise ValueError; values are clamped to
++    what the verify windows allow.
++    """
++    global _POLICY
++    values = dict(settings or {})
++    known = {field.name for field in fields(CopyPolicy)}
++    unknown = sorted(set(values) - known)
++    if unknown:
++        raise ValueError("unknown context copy settings: " + ", ".join(unknown))
++    asked = CopyPolicy(**values)
++    max_copy = max(_MIN_COPY, min(int(asked.max_copy), MAX_COPY))
++    _POLICY = CopyPolicy(
++        max_copy=max_copy,
++        narrow_copy=max(_MIN_COPY, min(int(asked.narrow_copy), max_copy)),
++        enter_match=max(3, min(int(asked.enter_match), _MAX_MATCH)),
++        wide_match=(
++            None
++            if asked.wide_match is None
++            else max(3, min(int(asked.wide_match), _MAX_MATCH))
++        ),
++        resume_match=(
++            0
++            if not asked.resume_match
++            else max(3, min(int(asked.resume_match), _MAX_MATCH))
++        ),
++        resume_window=max(1, min(int(asked.resume_window), 4096)),
++    )
++    return _POLICY
++
++
++def current_policy() -> CopyPolicy:
++    return _POLICY
++
++
+ def _key(a: int, b: int, c: int) -> int:
+     return (a << (2 * _KEY_BITS)) | (b << _KEY_BITS) | c
+ 
+@@ -66,7 +139,11 @@
+     ) -> None:
+         """``wide_window``: the target verifies 16-row windows (MAX_COPY + 1)."""
+         self._wide_window = wide_window
+-        self._wide_match = MAX_COPY + 1 if wide_after_one_window else _MAX_MATCH
++        self._policy = policy = _POLICY
++        if policy.wide_match is not None:
++            self._wide_match = policy.wide_match
++        else:
++            self._wide_match = MAX_COPY + 1 if wide_after_one_window else _MAX_MATCH
+         self._ids: List[int] = []
+         self._sorted_keys = np.zeros(0, dtype=np.int64)
+         self._sorted_ends = np.zeros(0, dtype=np.int64)
+@@ -74,6 +151,12 @@
+         self._misses = 0
+         self._quiet = 0
+         self._wide = False
++        # Source position after the last copy's accepted tokens, and the
++        # source end of the copy waiting for its verify (with whether it was
++        # wide or resumed).
++        self._anchor = -1
++        self._pending_end = -1
++        self._pending_kind = ""
+ 
+     @property
+     def wide_window(self) -> bool:
+@@ -125,12 +208,15 @@
+         ``wide_limit`` (default ``limit``) caps a verbatim wide copy, so a
+         block drafter's caller can let one run past its block.
+         """
++        self._pending_end = -1
+         if self._quiet:
+             self._quiet -= 1
+             return []
++        policy = self._policy
+         ids = self._ids
+         n = len(ids)
+-        if limit < _MIN_COPY or n <= _ENTER_MATCH:
++        floor = min(policy.enter_match, policy.resume_match or policy.enter_match)
++        if limit < _MIN_COPY or n <= floor:
+             return []
+         key = _key(ids[-3], ids[-2], ids[-1])
+         # Newest first; the tail's own entry is skipped below.
+@@ -153,20 +239,52 @@
+                 best_end, best_len = end, length
+                 if length == _MAX_MATCH:
+                     break
+-        if best_len < _ENTER_MATCH:
+-            return []
++        if best_len < policy.enter_match:
++            best_end = self._resume(ids, n) if policy.resume_match else -1
++            if best_end < 0:
++                return []
++            best_len = policy.resume_match
++            kind = "resume"
++        else:
++            kind = "narrow"
+         verbatim = self._wide_window and self._wide and best_len >= self._wide_match
+         if verbatim:
+-            take = min(limit if wide_limit is None else wide_limit, MAX_COPY)
++            kind = "wide"
++            take = min(limit if wide_limit is None else wide_limit, policy.max_copy)
+         else:
+-            take = min(limit, _NARROW_COPY)
++            take = min(limit, policy.narrow_copy)
+         copied = ids[best_end + 1 : best_end + 1 + take]
+-        return copied if len(copied) >= _MIN_COPY else []
++        if len(copied) < _MIN_COPY:
++            return []
++        self._pending_end = best_end
++        self._pending_kind = kind
++        return copied
+ 
++    def _resume(self, ids: List[int], n: int) -> int:
++        """Source end near the anchor whose last ``resume_match`` tokens equal
++        the tail's, the one closest to the anchor first; -1 if none."""
++        anchor = self._anchor
++        length = self._policy.resume_match
++        if anchor < 0 or anchor >= n:
++            return -1
++        tail = ids[n - length :]
++        last = tail[-1]
++        lo = max(length - 1, anchor - 2)
++        # The end stays before the tail with at least _MIN_COPY tokens after it.
++        hi = min(n - 1 - _MIN_COPY, anchor + self._policy.resume_window)
++        for end in range(lo, hi + 1):
++            if ids[end] == last and ids[end - length + 1 : end + 1] == tail:
++                return end
++        return -1
++
+     def observe(self, accepted: int, drafted: int) -> None:
+         """Allow a wide copy after one accepted whole; pause copies after
+         several rounds whose first token missed."""
+         self._wide = accepted == drafted
++        if self._pending_end >= 0:
++            keeps_place = accepted == drafted or self._pending_kind != "narrow"
++            self._anchor = self._pending_end + 1 + accepted if keeps_place else -1
++            self._pending_end = -1
+         if accepted:
+             self._misses = 0
+             return
+--- a/omlx/patches/qwen35_moe_routed_decode.py
++++ b/omlx/patches/qwen35_moe_routed_decode.py
+@@ -88,7 +88,7 @@
+ 
+ from . import live_rows
+ from .module_cache import cached_per_module
+-from .moe_verify_gather import _GROUP_SIZES, qmv_fast_layout
++from .moe_verify_gather import _GROUP_SIZES, pair_order, qmv_fast_layout
+ from .moe_verify_gather import _HEADER as _QMV_HEADER
+ from .qwen35_moe_router import (
+     TOPK_HEADER,
+@@ -123,6 +123,10 @@
+ WINDOW_MAX_ROWS = 16
+ _WINDOW_DISABLED = False
+ _WINDOW_PROVEN = False
++# Local patch (local-ai): verify windows of at least this many rows run their
++# routed gate+up blocks in expert order (0 = off; ``set_window_expert_order``).
++_WINDOW_EXPERT_ORDER_ROWS = 0
++_WINDOW_EXPERT_ORDER_PROVEN = False
+ 
+ 
+ def _down_rows(rows: int) -> int:
+@@ -761,7 +765,78 @@
+     )
+ 
+ 
++# Local patch (local-ai): the window gate+up launch with its routed blocks in
++# expert order. The gate row and the shared-expert blocks keep their place
++# (threadgroup y = block * M + row). The routed blocks walk the output tiles
++# in order and, within a tile, every (row, slot) pair of the window sorted by
++# expert (``order``, from ``moe_verify_gather.pair_order``), so rows that
++# chose the same expert read its weight tile back to back through the cache
++# instead of once per row, far apart in the grid. Each pair is mapped back to
++# the block index and row the unsorted launch gives it and runs the same
++# source, so every output is bit-identical.
++_GATE_UP_WINDOW_SORTED_MAP = r"""
++    const uint simd_gid = simdgroup_index_in_threadgroup;
++    const uint simd_lid = thread_index_in_simdgroup;
++    constexpr int ROWS = NSG * RPS;
++    constexpr int SHARED_BLOCKS = 1 + NS / ROWS;
++    constexpr int PAIRS = M * TOPK;
++    const int gy = int(threadgroup_position_in_grid.y);
++    int b = gy / M;
++    int window_row = gy % M;
++    if (b >= SHARED_BLOCKS) {
++      const int routed_index = gy - SHARED_BLOCKS * M;
++      const int pair = int(order[routed_index % PAIRS]);
++      window_row = pair / TOPK;
++      b = SHARED_BLOCKS + (pair % TOPK) * (NI / ROWS) + routed_index / PAIRS;
++    }
++"""
++
++_GATE_UP_WINDOW_SORTED_BIND = r"""
++    float result[2 * RPS];
++    const auto x_row = x + window_row * K;
++    const auto rhs_row = rhs + window_row * TOPK;
++    const auto y_row = y + window_row * (TOPK * NI + NS + 1);
++    {
++    const auto x = x_row;
++    const auto rhs = rhs_row;
++    const auto y = y_row;
++"""
++
++
+ @cache
++def _gate_up_window_sorted_kernel(routed: _Format, shared: _Format, gate: _Format):
++    """``_gate_up_window_kernel`` with the routed blocks in expert order."""
++    header = (
++        _COMMON
++        + _format_header("rt", routed)
++        + _format_header("st", shared)
++        + _format_header("gt", gate)
++    )
++    body = _GATE_UP_SHARED + _GATE_UP_ROUTED + "    }\n"
++    return live_rows.kernel(
++        rows=live_rows.template_rows("M"),
++        name=(
++            f"omlx_qwen35_moe_gate_up_window_sorted_{_name(routed)}"
++            f"_shared_{_name(shared)}_gate_{_name(gate)}"
++        ),
++        input_names=[
++            "x", "w", "scales", "biases", "rhs",
++            "sg_w", "sg_s", "sg_b", "su_w", "su_s", "su_b", "g_w", "g_s", "g_b",
++            "order",
++        ],
++        output_names=["y"],
++        header=header,
++        source=_GATE_UP_WINDOW_SORTED_MAP + _GATE_UP_WINDOW_SORTED_BIND + body,
++        live_source=(
++            _GATE_UP_WINDOW_SORTED_MAP
++            + "\n    if (window_row >= int(live_row_count[0])) { return; }\n"
++            + _GATE_UP_WINDOW_SORTED_BIND
++            + body
++        ),
++    )
++
++
++@cache
+ def _down_window_kernel(routed: _Format, shared: _Format):
+     """The folded down/combine launch for every row of a verify window."""
+     header = _COMMON + _format_header("rd", routed) + _format_header("sd", shared)
+@@ -903,6 +978,7 @@
+     topk_kernel: object = None  # gate+up with the router top-k folded in
+     topk_blocks: int = 0  # its blocks per row
+     topk_width: int = 0  # its gate+up output per row
++    window_gate_up_sorted_kernel: object = None  # expert-ordered routed blocks
+ 
+ 
+ def _mxfp8_activation_dtype(block) -> mx.Dtype | None:
+@@ -1100,6 +1176,7 @@
+         shared_gate_up_operands=shared_gate_up,
+         shared_down_operands=shared_down,
+         window_gate_up_kernel=_gate_up_window_kernel(gu_fmt, sgu_fmt, g_fmt),
++        window_gate_up_sorted_kernel=_gate_up_window_sorted_kernel(gu_fmt, sgu_fmt, g_fmt),
+         window_down_kernel=_down_window_kernel(d_fmt, sd_fmt),
+         topk_kernel=_gate_up_topk_kernel(gu_fmt, sgu_fmt, g_fmt),
+         topk_blocks=1 + width // rows + top_k * inter // rows,
+@@ -1203,19 +1280,63 @@
+     )[0]
+ 
+ 
+-def routed_window(plan: _Plan, x, indices, scores):
+-    """``routed_decode`` for each row of ``x`` ([M, hidden], 2..M rows,
+-    ``indices`` / ``scores`` [M, top-k]) in the same two launches: row r
+-    runs the one-token arithmetic on its own routing. Needs a folded plan."""
++def set_window_expert_order(rows) -> int:
++    """Local patch (local-ai): run the routed gate+up blocks of verify windows
++    with at least ``rows`` rows in expert order (None or 0 turns it off).
++    Outputs are bit-identical either way; the first ordered launch is
++    checked against the unordered one and turns the order off if they differ."""
++    global _WINDOW_EXPERT_ORDER_ROWS
++    _WINDOW_EXPERT_ORDER_ROWS = max(2, int(rows)) if rows else 0
++    return _WINDOW_EXPERT_ORDER_ROWS
++
++
++def _window_gate_up(plan: _Plan, kernel, x, indices, *extra):
+     rows = x.shape[0]
+-    h = plan.window_gate_up_kernel(
+-        inputs=[x, *plan.gate_up_operands, indices, *plan.shared_gate_up_operands],
++    return kernel(
++        inputs=[x, *plan.gate_up_operands, indices, *plan.shared_gate_up_operands, *extra],
+         template=plan.gate_up_template + [("M", rows)],
+         grid=(32, plan.gate_up_grid[1] * rows, 1),
+         threadgroup=(32, _GATE_UP_SIMDGROUPS, 1),
+         output_shapes=[(rows, *plan.gate_up_output)],
+         output_dtypes=[plan.dtype],
+     )[0]
++
++
++def _ordered_window_gate_up(plan: _Plan, x, indices):
++    """The expert-ordered gate+up output, or None when it is off."""
++    global _WINDOW_EXPERT_ORDER_ROWS, _WINDOW_EXPERT_ORDER_PROVEN
++    kernel = plan.window_gate_up_sorted_kernel
++    if kernel is None or not 0 < _WINDOW_EXPERT_ORDER_ROWS <= x.shape[0]:
++        return None
++    order = pair_order(indices.reshape(-1))
++    if not _WINDOW_EXPERT_ORDER_PROVEN:
++        try:
++            with live_rows.paused():
++                ordered = _window_gate_up(plan, kernel, x, indices, order)
++                plain = _window_gate_up(plan, plan.window_gate_up_kernel, x, indices)
++            same = bool(mx.array_equal(ordered, plain).item())
++        except Exception:
++            logger.warning("expert-ordered verify window failed; order off", exc_info=True)
++            same = False
++        if not same:
++            _WINDOW_EXPERT_ORDER_ROWS = 0
++            logger.warning("expert-ordered verify window differs from the unordered one; order off")
++            return None
++        _WINDOW_EXPERT_ORDER_PROVEN = True
++        logger.info(
++            "Qwen MoE expert-ordered verify windows engaged (from %d rows)",
++            _WINDOW_EXPERT_ORDER_ROWS,
++        )
++    return _window_gate_up(plan, kernel, x, indices, order)
++
++
++def routed_window(plan: _Plan, x, indices, scores):
++    """``routed_decode`` for each row of ``x`` ([M, hidden], 2..M rows,
++    ``indices`` / ``scores`` [M, top-k]) in the same two launches: row r
++    runs the one-token arithmetic on its own routing. Needs a folded plan."""
++    h = _ordered_window_gate_up(plan, x, indices)
++    if h is None:
++        h = _window_gate_up(plan, plan.window_gate_up_kernel, x, indices)
+     return _window_down(plan, h, indices, scores)
+ 
+ 
+--- a/omlx/utils/model_loading.py
++++ b/omlx/utils/model_loading.py
+@@ -625,6 +625,36 @@
+     return value if isinstance(value, str) else None
+ 
+ 
++def _configure_local_edit_speed(model_name: str, model_settings) -> None:
++    """Local patch (local-ai): apply the per-model edit-speed settings.
++
++    Every load with settings sets both, so a model without them gets the
++    upstream behavior back; a load without settings (prefill helpers, tools)
++    leaves them as they are. Neither setting changes the output.
++    """
++    if model_settings is None:
++        return
++    from ..patches import qwen35_moe_routed_decode
++    from ..patches.mlx_lm_mtp import context_copy
++
++    requested = getattr(model_settings, "context_copy", None)
++    try:
++        policy = context_copy.configure(requested)
++    except (TypeError, ValueError) as error:
++        logger.warning("Ignoring context_copy for %s: %s", model_name, error)
++        policy = context_copy.configure(None)
++    rows = qwen35_moe_routed_decode.set_window_expert_order(
++        getattr(model_settings, "verify_expert_order_rows", None)
++    )
++    if requested or rows:
++        logger.info(
++            "Local edit speed for %s: %s, expert-ordered verify windows %s",
++            model_name,
++            policy,
++            f"from {rows} rows" if rows else "off",
++        )
++
++
+ def maybe_apply_pre_load_patches(
+     model_name: str,
+     model_settings: Any | None = None,
+@@ -757,6 +787,7 @@
+     # attention, whatever model loaded first.
+     apply_qwen35_yarn_patch()
+     set_context_window(model_name, getattr(model_settings, "max_context_window", None))
++    _configure_local_edit_speed(model_name, model_settings)
+ 
+     config_path = Path(model_name) / "config.json"
+     if not config_path.exists():

@@ -21,7 +21,8 @@ what each setting did.
 | The same distill, abliterated, MLX oQ4e + MTP | oMLX 0.8.7 (patched) | 2,050-2,510 tok/s (4.5k-112k prompt) | 85-110 tok/s, edits 152-208 | 6/7 and 7/7 |
 
 Every model guesses ahead twice: with its own MTP head, and with n-grams of text already in the
-conversation (`spec-type = draft-mtp,ngram-mod`). The full model checks every guess, so the
+conversation (`spec-type = draft-mtp,ngram-mod` on llama.cpp, "context copy" on oMLX). The full
+model checks every guess, so the
 answers do not change (at temperature 0 the text was identical), but edits that copy code back
 run two to three and a half times faster. Qwen4 is a mixture of experts with about 3B parameters
 active per token, which is why it writes about four times faster than the 27B. The 35B builds
@@ -103,7 +104,7 @@ model picker, and one command switches the agent back.
 |---|---|---|
 | Reading a prompt (4.5k to 112k tokens) | 2,050-2,510 tok/s | 630-1,050 tok/s |
 | New code, thinking | 85-110 tok/s | 66-100 tok/s |
-| Edits that copy code back | 150-210 tok/s | 230-310 tok/s (n-gram guesses, which oMLX lacks) |
+| Edits that copy code back | 150-215 tok/s; 190-225 with the edit-speed patch on | 230-310 tok/s |
 | Memory with the model loaded | 21 GB, 28 GB at a 112k prompt | about 24 GB resident |
 | Same answer for the same seed | no (oMLX ignores the seed) | no (speculation and the prompt cache change it) |
 
@@ -146,15 +147,30 @@ not fit a 48 GB Mac next to the usual apps. `local-ai-engine` unloads on every s
 opencode plugin unloads every other local model before each request; from curl or a script,
 check `local-ai-engine status` first. The 27B Fable stays on llama.cpp.
 
-### The patch, and what is exposed
+### The patches, and what is exposed
 
-oMLX 0.8.7 deletes the text `<s>`, `</s>`, `<pad>`, `[CLS]`, `<eos>` and similar from every
+`install-mlx.sh` applies two patches from `mlx/patches`, in this order, and stops with an error
+if either no longer applies.
+
+[The local patch](mlx/patches/omlx-0.8.7-local.diff): oMLX 0.8.7 deletes the text `<s>`, `</s>`, `<pad>`, `[CLS]`, `<eos>` and similar from every
 answer, which breaks code: a regex group `(?P<s>\d+)` comes back as `(?P\d+)`. The patch limits
 that to Qwen's own control tokens. It also limits the server to local requests when
 `cors_origins` is `["localhost"]`, as llama.cpp does with `--cors-origins localhost`; the
 launcher writes that into oMLX's `settings.json`. `local-ai-mlx-server` refuses to start
-without the patch, and `install-mlx.sh` stops with an error if a new oMLX version no longer takes
-it.
+without it.
+
+[The edit-speed patch](mlx/patches/omlx-0.8.7-ngram.diff) is off unless a model's settings turn
+it on, and changes no answer either way. oMLX already guesses with n-grams: its "context copy"
+proposes text from earlier in the conversation and MTP's verify step checks it, the same idea as
+llama.cpp's `ngram-mod`. The patch adds two per-model settings for it:
+
+| Setting | Off (upstream) | Meaning |
+|---|---|---|
+| `context_copy` | not set | How the copy guesses: `max_copy` (longest guess, 2-15, upstream 15), `narrow_copy` (first guess, 2 to `max_copy`, upstream 7), `enter_match` (matching tokens before a copy starts, 3-64, upstream 12), `wide_match` (matching tokens before a long guess, 3-64, upstream 64 with MTP), `resume_match` (tokens that must match to rejoin the source right after an edit, 0 = never, otherwise 3-64), `resume_window` (how many tokens past the last copy point to look, upstream 64). Unknown keys are refused and the upstream rule is used |
+| `verify_expert_order_rows` | not set | From this many rows, a verify window reads each expert's weights once for all rows that picked it, in the same arithmetic order, so the result is bit-identical; checked against the unsorted path on first use and switched off with a warning if it ever differs |
+
+[RESULTS.md](RESULTS.md) (2026-12-20, n-gram section) has the values tried and what they gained.
+`python -I mlx/patches/check-ngram-patch.py`, run with the venv's Python, checks the patch.
 
 The server listens on 127.0.0.1 only, on one port, with no web UI (`--headless`). Its admin API
 needs a key and none is set, so it answers 401. oMLX also creates `~/.omlx/bin`, a symlink for

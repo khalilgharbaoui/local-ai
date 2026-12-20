@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Install the MLX engine for the Qwen4 35B models: oMLX 0.8.7 in its own Python venv, with
-# the local patch, beside the llama.cpp server that install.sh sets up. Safe to run again:
+# the local patches, beside the llama.cpp server that install.sh sets up. Safe to run again:
 # each step skips what is already in place.
-#   ./install-mlx.sh               venv, oMLX, patch, settings, scripts, launch agent
+#   ./install-mlx.sh               venv, oMLX, patches, settings, scripts, launch agent
 #   ./install-mlx.sh --no-service  everything except the launch agent
 # The models themselves are built once from the published weights: see mlx/README.md.
 set -euo pipefail
@@ -18,6 +18,7 @@ wheel_url="https://github.com/jundot/omlx/releases/download/v$omlx_version/$whee
 wheel_sha256=b5d047d62de54743f689d979b5a2a54abad6b8c50ec8fa30e801b8699c62d3e7
 wheel="$HOME/.cache/local-ai/wheels/$wheel_name"
 patch_file="$repo/mlx/patches/omlx-$omlx_version-local.diff"
+ngram_patch_file="$repo/mlx/patches/omlx-$omlx_version-ngram.diff"
 step() { printf '\n== %s\n' "$*"; }
 die() { echo "install-mlx.sh: $*" >&2; exit 1; }
 
@@ -49,23 +50,40 @@ else
   VIRTUAL_ENV="$venv" uv pip install "$wheel" numpy safetensors
 fi
 
-step "local patch"
-# Two fixes, both in mlx/patches: answers keep literal "<s>", "</s>", "<pad>" and similar text
-# (stock oMLX deletes them, which breaks code), and requests from other web sites are refused.
+step "local patches"
+# Both in mlx/patches, applied in this order:
+# - omlx-*-local.diff: answers keep literal "<s>", "</s>", "<pad>" and similar text (stock oMLX
+#   deletes them, which breaks code), and requests from other web sites are refused.
+# - omlx-*-ngram.diff: faster edits. Per-model settings for the prompt-lookup copies MTP verifies
+#   and for the order a verify window reads its experts in; off unless model_settings.json turns
+#   them on, and neither changes an answer.
 site=$("$venv/bin/python" -I -c 'import omlx, pathlib; print(pathlib.Path(omlx.__file__).parent.parent)')
-applies() { patch -s -f -p1 -d "$site" --dry-run "$@" < "$patch_file" > /dev/null 2>&1; }
-if applies -R; then
-  echo "already applied"
-else
-  if ! applies; then
-    # A half-applied or hand-edited install: start again from the pinned wheel's files.
-    echo "patch does not apply as is; reinstalling oMLX $omlx_version from the wheel first"
-    VIRTUAL_ENV="$venv" uv pip install --reinstall-package omlx --no-deps "$wheel"
-    applies || die "$patch_file no longer applies to oMLX $("$venv/bin/python" -I -c 'import importlib.metadata as m; print(m.version("omlx"))'). Update the patch for this version before serving: without it oMLX strips <s> from answers and is not limited to local requests."
-  fi
-  patch -s -f -p1 -d "$site" < "$patch_file"
-  echo "applied $patch_file"
+applies() { patch -s -f -p1 -d "$site" --dry-run "$@" > /dev/null 2>&1; }
+reinstall=no
+for file in "$patch_file" "$ngram_patch_file"; do
+  applies -R < "$file" && continue
+  applies < "$file" || reinstall=yes
+done
+if [ "$reinstall" = yes ]; then
+  # A half-applied or hand-edited install: start again from the pinned wheel's files.
+  echo "a patch does not apply as is; reinstalling oMLX $omlx_version from the wheel first"
+  VIRTUAL_ENV="$venv" uv pip install --reinstall-package omlx --no-deps "$wheel"
 fi
+for file in "$patch_file" "$ngram_patch_file"; do
+  if applies -R < "$file"; then
+    echo "already applied: $(basename "$file")"
+    continue
+  fi
+  if ! applies < "$file"; then
+    version=$("$venv/bin/python" -I -c 'import importlib.metadata as m; print(m.version("omlx"))')
+    if [ "$file" = "$patch_file" ]; then
+      die "$file no longer applies to oMLX $version. Update the patch for this version before serving: without it oMLX strips <s> from answers and is not limited to local requests."
+    fi
+    die "$file no longer applies to oMLX $version. Update the patch for this version, or drop it from install-mlx.sh: oMLX then ignores its settings (context_copy, verify_expert_order_rows)."
+  fi
+  patch -s -f -p1 -d "$site" < "$file"
+  echo "applied $(basename "$file")"
+done
 
 step "settings in $home"
 mkdir -p "$home"

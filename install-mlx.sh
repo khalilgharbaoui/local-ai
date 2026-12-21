@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the MLX engine for the Qwen4 35B models: oMLX 0.8.7 in its own Python venv, with
+# Install the MLX engine for the Qwen4 35B models: oMLX 0.8.8 in its own Python venv, with
 # the local patches, beside the llama.cpp server that install.sh sets up. Safe to run again:
 # each step skips what is already in place.
 #   ./install-mlx.sh               venv, oMLX, patches, settings, scripts, launch agent
@@ -12,10 +12,10 @@ agent="$HOME/Library/LaunchAgents/$label.plist"
 venv="${LOCAL_AI_MLX_VENV:-$HOME/.local/share/local-ai/mlx-venv}"
 home="${LOCAL_AI_MLX_HOME:-$HOME/.local/share/local-ai/omlx-home}"
 models="${LOCAL_AI_MLX_MODELS:-$HOME/.cache/local-ai/mlx}"
-omlx_version=0.8.7
+omlx_version=0.8.8
 wheel_name="omlx-$omlx_version-cp313-cp313-macosx_15_0_universal2.whl"
 wheel_url="https://github.com/jundot/omlx/releases/download/v$omlx_version/$wheel_name"
-wheel_sha256=b5d047d62de54743f689d979b5a2a54abad6b8c50ec8fa30e801b8699c62d3e7
+wheel_sha256=17c319bcf6a4c91a31ef36e4799a61bca11b00fb467c45bc8fe9bafe8dbeb939
 wheel="$HOME/.cache/local-ai/wheels/$wheel_name"
 patch_file="$repo/mlx/patches/omlx-$omlx_version-local.diff"
 ngram_patch_file="$repo/mlx/patches/omlx-$omlx_version-ngram.diff"
@@ -52,8 +52,7 @@ fi
 
 step "local patches"
 # Both in mlx/patches, applied in this order:
-# - omlx-*-local.diff: answers keep literal "<s>", "</s>", "<pad>" and similar text (stock oMLX
-#   deletes them, which breaks code), and requests from other web sites are refused.
+# - omlx-*-local.diff: requests from other web sites are refused.
 # - omlx-*-ngram.diff: faster edits. Per-model settings for the prompt-lookup copies MTP verifies
 #   and for the order a verify window reads its experts in; off unless model_settings.json turns
 #   them on, and neither changes an answer.
@@ -77,7 +76,7 @@ for file in "$patch_file" "$ngram_patch_file"; do
   if ! applies < "$file"; then
     version=$("$venv/bin/python" -I -c 'import importlib.metadata as m; print(m.version("omlx"))')
     if [ "$file" = "$patch_file" ]; then
-      die "$file no longer applies to oMLX $version. Update the patch for this version before serving: without it oMLX strips <s> from answers and is not limited to local requests."
+      die "$file no longer applies to oMLX $version. Update the patch for this version before serving: without it oMLX is not limited to local requests."
     fi
     die "$file no longer applies to oMLX $version. Update the patch for this version, or drop it from install-mlx.sh: oMLX then ignores its settings (context_copy, verify_expert_order_rows)."
   fi

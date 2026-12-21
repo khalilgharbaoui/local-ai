@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Local OpenAI-compatible server for the MLX builds of the Qwen4 35B models (opencode's "mlx"
-# provider): oMLX 0.8.7 on 127.0.0.1:8091, serving every model folder in ~/.cache/local-ai/mlx.
+# provider): oMLX 0.8.8 on 127.0.0.1:8091, serving every model folder in ~/.cache/local-ai/mlx.
 # It reads prompts about three times faster than llama.cpp (RESULTS.md). The llama.cpp router
 # (local-ai-server, port 8090) keeps running beside it; never have a 35B model loaded on both
 # at once (local-ai-engine and the opencode plugin unload the other one).
@@ -25,16 +25,13 @@ if [ ! -x "$venv/bin/omlx" ]; then
   exit 1
 fi
 
-# oMLX 0.8.7 as released deletes "<s>", "</s>", "<pad>" and similar text from every answer,
-# which breaks code. mlx/patches fixes that and limits the server to local requests; refuse to
-# serve without it (an oMLX upgrade replaces the patched files).
+# mlx/patches limits the server to local requests; refuse to serve without it (an oMLX upgrade
+# replaces the patched file).
 site=$("$python" -I -c 'import omlx, pathlib; print(pathlib.Path(omlx.__file__).parent)')
-for file in api/utils.py server.py; do
-  if ! grep -q 'Local patch (local-ai)' "$site/$file"; then
-    log "$site/$file lacks the local patch; run install-mlx.sh"
-    exit 1
-  fi
-done
+if ! grep -q 'Local patch (local-ai)' "$site/server.py"; then
+  log "$site/server.py lacks the local patch; run install-mlx.sh"
+  exit 1
+fi
 
 # Local requests only, like llama.cpp's --cors-origins localhost: the patch turns this on for
 # exactly this value. oMLX has no flag for it, so it goes into settings.json (mode 600,

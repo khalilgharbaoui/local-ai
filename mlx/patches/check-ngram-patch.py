@@ -1,4 +1,4 @@
-"""Checks for omlx-0.8.7-ngram.diff against an installed oMLX.
+"""Checks for omlx-0.8.8-ngram.diff against an installed oMLX.
 
 Usage: ~/.local/share/local-ai/mlx-venv/bin/python -I mlx/patches/check-ngram-patch.py
 

@@ -116,8 +116,8 @@ After `./install.sh`:
 ./install-mlx.sh
 ```
 
-It creates a Python venv in `~/.local/share/local-ai/mlx-venv`, installs oMLX 0.8.7 from its
-release wheel (checked by sha256), applies [the local patch](mlx/patches/omlx-0.8.7-local.diff),
+It creates a Python venv in `~/.local/share/local-ai/mlx-venv`, installs oMLX 0.8.8 from its
+release wheel (checked by sha256), applies [the local patch](mlx/patches/omlx-0.8.8-local.diff),
 writes the model settings to `~/.local/share/local-ai/omlx-home/model_settings.json`, links
 `local-ai-mlx-server` and `local-ai-engine` into `~/.local/bin`, and starts the launch agent
 `com.<you>.local-ai-mlx` on 127.0.0.1:8091. `./install-mlx.sh --no-service` skips the launch
@@ -152,14 +152,14 @@ check `local-ai-engine status` first. The 27B Fable stays on llama.cpp.
 `install-mlx.sh` applies two patches from `mlx/patches`, in this order, and stops with an error
 if either no longer applies.
 
-[The local patch](mlx/patches/omlx-0.8.7-local.diff): oMLX 0.8.7 deletes the text `<s>`, `</s>`, `<pad>`, `[CLS]`, `<eos>` and similar from every
-answer, which breaks code: a regex group `(?P<s>\d+)` comes back as `(?P\d+)`. The patch limits
-that to Qwen's own control tokens. It also limits the server to local requests when
+[The local patch](mlx/patches/omlx-0.8.8-local.diff) limits the server to local requests when
 `cors_origins` is `["localhost"]`, as llama.cpp does with `--cors-origins localhost`; the
 launcher writes that into oMLX's `settings.json`. `local-ai-mlx-server` refuses to start
-without it.
+without it. Up to oMLX 0.8.7 it also stopped oMLX deleting the text `<s>`, `</s>`, `<pad>` and
+similar from answers, which broke code (`(?P<s>\d+)` came back as `(?P\d+)`); 0.8.8 fixed that
+upstream, so that half is gone.
 
-[The edit-speed patch](mlx/patches/omlx-0.8.7-ngram.diff) is on for both 35B builds since
+[The edit-speed patch](mlx/patches/omlx-0.8.8-ngram.diff) is on for both 35B builds since
 2026-12-20 (`config/mlx-model-settings.json` sets `context_copy` to `{"max_copy": 11,
 "wide_match": 16, "resume_match": 4}` and `verify_expert_order_rows` to 8), is off for any model
 whose settings leave them out, and changes no answer either way. oMLX already guesses with

@@ -1,22 +1,3 @@
---- a/omlx/api/utils.py
-+++ b/omlx/api/utils.py
-@@ -169,12 +169,10 @@
- 
- # Pattern to match special tokens that should be removed from output
- SPECIAL_TOKENS_PATTERN = re.compile(
--    r"<\|im_end\|>|<\|im_start\|>|<\|endoftext\|>|"
--    r"<\|end\|>|<\|eot_id\|>|<\|start_header_id\|>|<\|end_header_id\|>|"
--    r"<\|image\|>|<\|audio\|>|"  # Gemma 4 VLM special tokens
--    r"\[e~\[|\]~b\]|\]~!b\[|\]!p~\[|\]!d~\[|"  # MiniMax M3 special tokens
--    r"</s>|<s>|<pad>|\[PAD\]|\[SEP\]|\[CLS\]|"
--    r"<eos>|<bos>|<end_of_turn>|<start_of_turn>"  # Gemma special tokens (fixes #1087)
-+    # Local patch (local-ai): only Qwen's own special tokens. The stock list also removed
-+    # literal "<s>", "</s>", "<pad>", "[CLS]", "[SEP]", "<eos>", "<bos>" from every answer, which
-+    # corrupts code such as the regex (?P<s>\d+) or the HTML tag <s>.
-+    r"<\|im_end\|>|<\|im_start\|>|<\|endoftext\|>"
- )
- 
- 
 --- a/omlx/server.py
 +++ b/omlx/server.py
 @@ -1491,6 +1491,68 @@
@@ -88,7 +69,7 @@
  
  
  # Keep this outside response middleware so every consumer of ASGI ``receive``
-@@ -2702,6 +2764,10 @@
+@@ -2712,6 +2774,10 @@
          allow_headers=["*"],
      )
      logger.info(f"CORS origins: {cors_origins}")

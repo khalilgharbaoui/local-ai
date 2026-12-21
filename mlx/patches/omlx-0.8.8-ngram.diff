@@ -1,6 +1,6 @@
 --- a/omlx/model_settings.py
 +++ b/omlx/model_settings.py
-@@ -671,6 +671,14 @@
+@@ -674,6 +674,14 @@
      # Draft exactly this many tokens every cycle, with no adaptive controller.
      # Takes precedence over mtp_adaptive_max_depth; None = adaptive.
      mtp_fixed_depth: Optional[int] = None
@@ -222,8 +222,8 @@
  from .moe_verify_gather import _HEADER as _QMV_HEADER
  from .qwen35_moe_router import (
      TOPK_HEADER,
-@@ -123,6 +123,10 @@
- WINDOW_MAX_ROWS = 16
+@@ -121,6 +121,10 @@
+ _TOPK_FOLD_MAX_ROWS = 3
  _WINDOW_DISABLED = False
  _WINDOW_PROVEN = False
 +# Local patch (local-ai): verify windows of at least this many rows run their
@@ -233,10 +233,12 @@
  
  
  def _down_rows(rows: int) -> int:
-@@ -761,7 +765,78 @@
+@@ -757,9 +761,80 @@
+         header=header,
+         source=_GATE_UP_WINDOW_HEAD + _GATE_UP_SHARED + _GATE_UP_ROUTED + "    }\n",
      )
- 
- 
++
++
 +# Local patch (local-ai): the window gate+up launch with its routed blocks in
 +# expert order. The gate row and the shared-expert blocks keep their place
 +# (threadgroup y = block * M + row). The routed blocks walk the output tiles
@@ -273,8 +275,8 @@
 +    const auto rhs = rhs_row;
 +    const auto y = y_row;
 +"""
-+
-+
+ 
+ 
  @cache
 +def _gate_up_window_sorted_kernel(routed: _Format, shared: _Format, gate: _Format):
 +    """``_gate_up_window_kernel`` with the routed blocks in expert order."""
@@ -312,7 +314,7 @@
  def _down_window_kernel(routed: _Format, shared: _Format):
      """The folded down/combine launch for every row of a verify window."""
      header = _COMMON + _format_header("rd", routed) + _format_header("sd", shared)
-@@ -903,6 +978,7 @@
+@@ -901,6 +976,7 @@
      topk_kernel: object = None  # gate+up with the router top-k folded in
      topk_blocks: int = 0  # its blocks per row
      topk_width: int = 0  # its gate+up output per row
@@ -320,7 +322,7 @@
  
  
  def _mxfp8_activation_dtype(block) -> mx.Dtype | None:
-@@ -1100,6 +1176,7 @@
+@@ -1098,6 +1174,7 @@
          shared_gate_up_operands=shared_gate_up,
          shared_down_operands=shared_down,
          window_gate_up_kernel=_gate_up_window_kernel(gu_fmt, sgu_fmt, g_fmt),
@@ -328,7 +330,7 @@
          window_down_kernel=_down_window_kernel(d_fmt, sd_fmt),
          topk_kernel=_gate_up_topk_kernel(gu_fmt, sgu_fmt, g_fmt),
          topk_blocks=1 + width // rows + top_k * inter // rows,
-@@ -1203,19 +1280,63 @@
+@@ -1201,19 +1278,63 @@
      )[0]
  
  

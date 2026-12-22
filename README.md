@@ -17,8 +17,8 @@ what each setting did.
 | Qwen3.8 27B stock, NVFP4 + DFlash2 | Ollama (MLX) | 416 tok/s | 30-35 tok/s | 5/7 (measured on llama.cpp) |
 | Qwen4 35B-A3B Fable-5 distill, Q4_K_M + MTP + n-gram, low thinking, 128k | llama.cpp 1.1.1 | about 1,000 tok/s (5k prompt) | 93-98 tok/s, edits 260 | 7/7 |
 | The same distill + abliteration LoRA | llama.cpp 1.1.1 | 724-745 tok/s (4.6k prompt) | 92-93 tok/s, edits 222 | 7/7 |
-| Qwen4 35B-A3B Fable-5 distill, MLX oQ4e + MTP, low thinking, 128k | oMLX 0.8.7 (patched) | 2,200-2,450 tok/s (4.5k-112k prompt) | 97-106 tok/s, edits 187-196 | 7/7, twice |
-| The same distill, abliterated, MLX oQ4e + MTP | oMLX 0.8.7 (patched) | 2,050-2,510 tok/s (4.5k-112k prompt) | 85-110 tok/s, edits 152-208 | 6/7 and 7/7 |
+| Qwen4 35B-A3B Fable-5 distill, MLX oQ4e + MTP, low thinking, 128k | oMLX 0.8.8 (patched) | 2,100-2,770 tok/s (4.5k-112k prompt) | 86-105 tok/s, edits 194-216 | 7/7 and 6/7 |
+| The same distill, abliterated, MLX oQ4e + MTP | oMLX 0.8.8 (patched) | 2,170-2,680 tok/s (4.5k-112k prompt) | 99-110 tok/s, edits 203-215 | 7/7, twice |
 
 Every model guesses ahead twice: with its own MTP head, and with n-grams of text already in the
 conversation (`spec-type = draft-mtp,ngram-mod` on llama.cpp, "context copy" on oMLX). The full
@@ -37,7 +37,7 @@ resident and 2 GB private (2026-12-16, 2026-12-19).
 - Xcode, and Homebrew with `cmake` and `hf` (`brew install cmake hf`).
 - About 20 GB of free disk for the model, plus 21 GB per Ollama model.
 - For MLX: macOS 15 or later, `uv` (`brew install uv`), and about 42 GB of disk for both 35B
-  builds (they share most of their blocks).
+  builds (they share most of their blocks), plus up to 8 GB for the prompt cache.
 
 ## Install
 
@@ -108,6 +108,10 @@ model picker, and one command switches the agent back.
 | Memory with the model loaded | 21 GB, 28 GB at a 112k prompt | about 24 GB resident |
 | Same answer for the same seed | no (oMLX ignores the seed) | no (speculation and the prompt cache change it) |
 
+The MLX column was measured on oMLX 0.8.7. On 0.8.8 (since 2026-12-22) prompts read as fast and
+writing came out within about 1% when the two versions wrote the same text at temperature 0, so
+the comparison stands; llama.cpp was not measured again ([RESULTS.md](RESULTS.md), oMLX 0.8.8).
+
 ### Install
 
 After `./install.sh`:
@@ -173,6 +177,11 @@ checks it, the same idea as llama.cpp's `ngram-mod`. The patch adds two per-mode
 
 [RESULTS.md](RESULTS.md) (2026-12-20, n-gram section) has the values tried and what they gained.
 `python -I mlx/patches/check-ngram-patch.py`, run with the venv's Python, checks the patch.
+
+The prompt cache sits on the SSD (`--paged-ssd-cache-max-size` in `local-ai-mlx-server`) and
+holds 8 GB since 2026-12-22. A 35B conversation takes about 58 KB a token, so a full 128k one
+(about 7.5 GB) stays cached and its follow-up turns are not read again: at 51.5k tokens a
+follow-up takes 0.7-0.9 s, against 22 s with the earlier 2 GB. The cache counts against free disk.
 
 The server listens on 127.0.0.1 only, on one port, with no web UI (`--headless`). Its admin API
 needs a key and none is set, so it answers 401. oMLX also creates `~/.omlx/bin`, a symlink for

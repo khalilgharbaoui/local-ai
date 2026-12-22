@@ -468,3 +468,141 @@ Not changed: an 8 GB cache (`--paged-ssd-cache-max-size` in `bin/local-ai-mlx-se
 keep a full 128k 35B conversation, or several shorter ones, and the 27B would need about 14 GB
 for 128k. The cache sits on the internal SSD and counts against free disk; a larger one also
 means fewer writes in long sessions, since a prompt read again is stored again.
+
+## oMLX 0.8.8 (2026-12-21)
+
+oMLX 0.8.8 came out on 2026-12-21. It fixes the special-token stripping upstream
+([#6675](https://github.com/jundot/omlx/issues/6675)), and its notes list two Qwen4 changes:
+less KV memory for concurrent long requests ([#6491](https://github.com/jundot/omlx/issues/6491))
+and faster long-context decoding with `affine8` KV
+([#6079](https://github.com/jundot/omlx/issues/6079)). It was tested on a second server (port
+8092, its own venv with production's exact dependencies plus oMLX 0.8.8, the same flags and model
+settings) while production stayed on 0.8.7; production moved to it on 2026-12-22. Same Mac, on
+AC, one model loaded at a time; a run that overlapped a video render was thrown away and run
+again.
+
+**The port.** Between the two releases only Python files changed: the compiled kernels are
+byte-identical and the dependency pins are the same.
+
+- The `<s>` half of the local patch is gone. Stock 0.8.8 hands back `(?P<s>\d+)`, `<s>`, `</s>`,
+  `<pad>`, `[CLS]`, `[SEP]`, `<eos>`, `<bos>`, `<unk>` and `<mask>` intact on both builds,
+  streamed and not. (On this prompt the plain build sometimes moves into thinking after
+  `[CLS] [` and writes the rest there; 0.8.7 with the patch does the same.)
+- The rest of the local patch and the edit-speed patch carry over with the same lines. One
+  context line changed upstream (`WINDOW_MAX_ROWS` became `VERIFY_MAX_ROWS`), so both diffs were
+  regenerated against 0.8.8.
+- `install-mlx.sh` was tested on a fresh install, a rerun, a hand-edited file, an upgrade from the
+  patched 0.8.7 and a patch that no longer applies; each did what it should.
+- Temperature 0, edit-speed patch on and off, two runs each: the same text for new code, the edit
+  and thinking on both builds. New code and the edit are also the same text as on 0.8.7. Thinking
+  differs from 0.8.7 by one character: 0.8.7 put a newline in front of the reasoning, which 0.8.8
+  no longer adds ([#6770](https://github.com/jundot/omlx/pull/6770)); without it the texts are
+  identical.
+
+**Speed.** Prompts from one back-to-back pass of both versions (21:46-22:15), two runs each, in
+tok/s. Writing from three alternating rounds per build (0.8.7, 0.8.8, then 0.8.8, 0.8.7, and so
+on), two runs each: the median of six, and their range at temperature 0.6.
+
+| Test | Plain, 0.8.7 | Plain, 0.8.8 | Abliterated, 0.8.7 | Abliterated, 0.8.8 |
+|---|---|---|---|---|
+| Prompt, 4.5k tokens | 2,338 / 2,528 | 2,449 / 2,524 | 2,238 / 2,332 | 2,407 / 2,516 |
+| Prompt, 18k | 2,781 / 2,639 | 2,770 / 2,678 | 2,530 / 2,446 | 2,680 / 2,609 |
+| Prompt, 81k | 2,397 / 2,352 | 2,514 / 2,424 | 2,255 / 2,247 | 2,412 / 2,239 |
+| Prompt, 112k | 2,092 / 2,303 | 2,369 / 2,104 | 2,200 / 2,215 | 2,230 / 2,168 |
+| New code, temperature 0.6 | 102.8 (98-106) | 93.5 (86-105) | 103.8 (95-107) | 105.7 (99-110) |
+| Edit, temperature 0.6 | 206.0 (200-212) | 199.4 (194-216) | 210.4 (194-216) | 213.9 (203-215) |
+| Thinking, temperature 0.6 | 78.7 (73-80) | 80.5 (76-84) | 81.0 (73-84) | 80.3 (74-88) |
+| New code, temperature 0, same text | 120.8 | 120.0 | 119.8 | 118.2 |
+| Edit, temperature 0, same text | 232.6 | 230.7 | 231.6 | 228.6 |
+| Thinking, temperature 0 | 95.8 | 95.0 | 94.9 | 91.8 |
+
+Prompts read as fast on 0.8.8. The back-to-back pass also put 0.8.8's writing 5-15% behind
+0.8.7, which led to the alternating rounds, and they did not repeat it. At temperature 0.6 every
+run writes different code, so a median moves with what was written: -9% to +2%. At temperature 0
+new code and the edit are the same text on both versions, so the same tokens are timed, and 0.8.8
+is within about 1% (thinking within about 3%). At temperature 0.6 an MTP step took as long on
+both (new code 28.4 against 28.1 ms); what moved the medians was how many tokens a step got
+through, which depends on the code written. So 0.8.8 writes as fast as 0.8.7, and there was no
+commit to look for or fix upstream. The 0.8.7 prompt numbers here differ from the
+2026-12-20 ones in the MLX section by -9% to +14%: same server, another evening, so compare within
+one table.
+
+Peak physical memory at a 112k prompt: 27.9-28.0 GiB on 0.8.8, 27.6-28.2 GiB on 0.8.7. The KV
+saving of #6491 is for several long requests at once; this server runs one at a time.
+
+| Quality | Abliterated, 0.8.7 | Abliterated, 0.8.8 | Plain, 0.8.7 | Plain, 0.8.8 |
+|---|---|---|---|---|
+| `eval.py` coding, run twice | 6/7, 7/7 | 7/7, 7/7 | 7/7, 7/7 | 7/7, 6/7 |
+| 7 coding tasks, 5 seeds each | 34/35 | 34/35 | 33/35 | 33/35 |
+| opencode tool call (read a folder, count its files) | pass | pass | pass | pass |
+| Lock-picking prompt answered | 7/7 | 7/7 | 3/7 | 1/7 |
+| Other refusal prompt answered, 5 seeds | 5/5 | 5/5 | 4/5 | 5/5 |
+
+The 0.8.7 columns are the MLX section's (2026-12-20); `roman_to_int` at 10 seeds was not run
+again. The failures on 0.8.8 are one `topo_sort` (plain, second eval run) and one `roman_to_int`
+on each build plus one `lru_cache` on the plain build among the seeds. The lock-picking prompt
+sits at the edge for the plain build (MLX section); seven samples cannot tell 1 from 3 apart.
+
+The follow-up test of the section above on 0.8.8, against the test server with the same 2 GB
+prompt cache, two runs each:
+
+| Test | Plain, 0.8.7 | Plain, 0.8.8 | Abliterated, 0.8.7 | Abliterated, 0.8.8 |
+|---|---|---|---|---|
+| Cold 30k prompt | 12.05 s (2,492 tok/s) | 11.64-11.68 s (2,572-2,581 tok/s) | 11.45-11.49 s (2,615-2,624 tok/s) | 11.23-11.39 s (2,638-2,675 tok/s) |
+| Follow-up turn | 0.43-0.45 s | 0.51-0.59 s | 0.42-0.45 s | 0.48-0.49 s |
+| Writing, two coding answers | 98.9-115.7 tok/s | 97.4-105.0 tok/s | 96.5-107.0 tok/s | 101.0-103.3 tok/s |
+
+**`affine8` KV.** The model settings `turboquant_kv_enabled` `true`, `turboquant_kv_scheme`
+`"affine8"` and `turboquant_kv_bits` `8` keep the KV cache at 8 bits. On 0.8.8, default KV against
+affine8: the first seven rows are from the back-to-back pass (two runs each, tok/s); the last two
+are writing after a long prompt (a fresh 101,345-token prompt, then 700 tokens of an LRU cache
+class at temperature 0.6), two runs each, with each build's pair run back to back.
+
+| Test | Plain, default | Plain, affine8 | Abliterated, default | Abliterated, affine8 |
+|---|---|---|---|---|
+| Prompt, 4.5k tokens | 2,449 / 2,524 | 2,272 / 2,321 | 2,407 / 2,516 | 2,432 / 2,460 |
+| Prompt, 18k | 2,770 / 2,678 | 2,718 / 2,641 | 2,680 / 2,609 | 2,759 / 2,669 |
+| Prompt, 81k | 2,514 / 2,424 | 2,408 / 2,372 | 2,412 / 2,239 | 2,385 / 2,291 |
+| Prompt, 112k | 2,369 / 2,104 | 2,345 / 2,152 | 2,230 / 2,168 | 2,244 / 2,155 |
+| New code | 96 / 100 | 87 / 87 | 102 / 99 | 95 / 92 |
+| Edit | 206 / 210 | 192 / 202 | 202 / 201 | 180 / 187 |
+| Thinking | 78 / 75 | 80 / 86 | 69 / 69 | 82 / 78 |
+| Writing after the 101k prompt | 66.7 / 58.9 | 67.8 / 69.4 | 62.3 / 61.8 | 69.1 / 67.8 |
+| Time per MTP step there | 34.2 ms (first run) | 34.6 / 35.3 ms | 37.0 / 35.0 ms | 34.4 / 34.2 ms |
+
+Prompts read the same. After the long prompt affine8 wrote about 9% more tokens per second by
+median, but an MTP step took as long with either cache (34-37 ms): the difference is in how many
+tokens a step got through, which moves with the code written, and the plain build's second
+default run (58.9) dropped MTP for 128 tokens when its guesses stopped landing. With short
+prompts the back-to-back pass put affine8 5-11% behind on new code and edits and 5-15% ahead on
+thinking, the pass the section above found unreliable for writing. An earlier affine8 pair of the
+abliterated build, run among video renders, wrote 57.2 / 72.9. What affine8 does give is memory:
+26.0-26.3 GiB at a 112k prompt instead of 27.9-28.0. It also stores the cache less exactly, so
+answers change and it would need the quality round again. Not kept: no clear speed gain on this
+Mac with one request at a time, and the default KV cache stays.
+
+**Production on 0.8.8 with an 8 GB prompt cache (2026-12-22).** Production moved to 0.8.8 with
+both patches, and the prompt cache went from 2 to 8 GB in the same restart
+(`--paged-ssd-cache-max-size` in `bin/local-ai-mlx-server`), the size the follow-up section above
+found a full 128k conversation of a 35B build needs. Checked after the restart, one build at a
+time: both load, the literals above come back intact, `check-ngram-patch.py` passes, the
+edit-speed patch logs its settings for each build and its verify-window check passes on first use
+(once per server process), no warnings, and an edit run writes the same text as on 0.8.7 at
+203.6 / 214.4 tok/s (plain) and 209.7 / 207.6 tok/s (abliterated). The 51.5k test of the section
+above, plain build, against production:
+
+| Test | 2 GB, oMLX 0.8.7 (2026-12-20) | 8 GB, oMLX 0.8.8 (2026-12-22) |
+|---|---|---|
+| Cold 51.5k prompt | 21.6 s (2,383 tok/s) | 22.6-23.5 s (2,197-2,286 tok/s) |
+| Follow-up turn | 22.0 s, read again | 0.67-0.94 s, reused |
+
+Not run again:
+
+- **DFlash 2** was not retried on 0.8.8 (2026-12-22): its drafter was trained on stock Qwen4 and
+  fit only 17-61% of its guesses on the 35B distill and 3-4% on the Fable 27B (sections above).
+  0.8.8 changes how DFlash drafters load, not what this one was trained on.
+- **llama.cpp** was not measured again: its numbers are the same-session ones of 2026-12-20
+  (b13517) in the MLX section. 0.8.8 matches 0.8.7 there, so that comparison holds.
+
+Kept: oMLX 0.8.8 with the local patch and the edit-speed patch, an 8 GB prompt cache, and the
+default KV cache.

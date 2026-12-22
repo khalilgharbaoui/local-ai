@@ -83,9 +83,10 @@ fi
 # --headless: no web admin UI. --max-concurrent-requests 1: opencode's title request waits
 # instead of sharing the GPU, as with llama.cpp's -np 1. --memory-guard-gb: oMLX's default
 # guard sizes itself from free memory and refused the 21 GB model with the usual apps open.
-# The paged SSD cache stays small so it cannot eat the disk.
+# The paged SSD prompt cache holds 8 GB, enough for a full 128k conversation of a 35B build
+# (about 7.5 GB), so its follow-up turns are not read again; it counts against free disk.
 cd "$home"
 exec ${launcher[@]+"${launcher[@]}"} "$venv/bin/omlx" serve \
   --model-dir "$models" --host 127.0.0.1 --port "$port" --base-path "$home" \
   --no-hf-cache --headless --max-concurrent-requests 1 --memory-guard-gb "$memory_gb" \
-  --paged-ssd-cache-dir "$home/cache" --paged-ssd-cache-max-size 2GB --log-level info "$@"
+  --paged-ssd-cache-dir "$home/cache" --paged-ssd-cache-max-size 8GB --log-level info "$@"
